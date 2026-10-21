@@ -1,6 +1,6 @@
 using System.Collections;
 
-namespace Ripple.Tools;
+namespace SplashShell.Tools;
 
 /// <summary>
 /// Fixed-capacity rotating buffer. Old elements are automatically overwritten.

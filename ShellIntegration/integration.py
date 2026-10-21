@@ -1,5 +1,5 @@
-# ripple Python REPL integration — installs OSC 633 emission into sys.ps1
-# so ripple can track command boundaries the same way it does for pwsh / bash.
+# splashshell Python REPL integration — installs OSC 633 emission into sys.ps1
+# so splashshell can track command boundaries the same way it does for pwsh / bash.
 #
 # Event sequence per command (after the first prompt):
 #   >>> user types something → Enter →
@@ -7,7 +7,7 @@
 #   output is written to stdout →
 #   Python re-renders the prompt by calling str(sys.ps1) →
 #   our __str__ returns "OSC D;0  OSC P;Cwd=...  OSC A  >>> " →
-#   ripple's OscParser sees the markers and resolves the command.
+#   splashshell's OscParser sees the markers and resolves the command.
 #
 # No OSC B / OSC C — Python has no stdlib-level pre-input hook, and we
 # paper over the missing "command started" marker by having the worker
@@ -17,7 +17,7 @@
 #
 # Exit codes: Python REPL has no per-expression exit code, so OSC D
 # always carries 0. Exceptions print a traceback to stderr but the
-# prompt still comes back, which is how ripple detects completion.
+# prompt still comes back, which is how splashshell detects completion.
 
 import sys
 import os
@@ -33,7 +33,7 @@ _sp_last_cwd = None
 _sp_first_prompt = True
 
 
-class _RipplePS1:
+class _SplashShellPS1:
     """sys.ps1 replacement — Python re-evaluates str(sys.ps1) on every
     prompt render when the object isn't a plain str, so __str__ becomes
     our per-prompt hook. See sys.ps1 docs:
@@ -64,7 +64,7 @@ class _RipplePS1:
         return "".join(parts)
 
 
-class _RipplePS2:
+class _SplashShellPS2:
     """Continuation prompt ('... '). No markers — continuation lines are
     part of a multi-line input, not command boundaries."""
 
@@ -72,17 +72,17 @@ class _RipplePS2:
         return "... "
 
 
-sys.ps1 = _RipplePS1()
-sys.ps2 = _RipplePS2()
+sys.ps1 = _SplashShellPS1()
+sys.ps2 = _SplashShellPS2()
 
 
-def _ripple_exec_file(path):
-    """Exec a ripple-written tempfile in the REPL's __main__ scope, then
-    delete it. Used by ripple's multi-line command delivery path:
+def _splashshell_exec_file(path):
+    """Exec a splashshell-written tempfile in the REPL's __main__ scope, then
+    delete it. Used by splashshell's multi-line command delivery path:
     instead of typing a def/class/if block into the REPL (which the
-    parser-based REPL would need a trailing blank line to close), ripple
+    parser-based REPL would need a trailing blank line to close), splashshell
     writes the whole block to a tempfile and sends
-    _ripple_exec_file(r"...") as a single-line call. Definitions leak
+    _splashshell_exec_file(r"...") as a single-line call. Definitions leak
     into the REPL namespace because we pass globals() as the exec
     namespace — same as if the user had typed them directly.
     """
@@ -99,7 +99,7 @@ def _ripple_exec_file(path):
             pass
 
 
-# Self-delete the tempfile so a long-running ripple process doesn't
+# Self-delete the tempfile so a long-running splashshell process doesn't
 # leave stale integration files scattered across TEMP. On Windows,
 # Python has already closed the file by the time this line runs (the
 # script is read into memory and compiled before execution begins).

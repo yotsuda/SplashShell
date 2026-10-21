@@ -1,4 +1,4 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// OSC 633 parser — extracts shell integration sequences from PTY output stream.
@@ -11,27 +11,27 @@ namespace Ripple.Services;
 ///   D;{exitCode} = CommandFinished
 ///   E;{errorCount} = ErrorsThisPipeline (PowerShell $Error.Count delta;
 ///                    surfaced as "Errors: N" in the proxy status line
-///                    when N &gt; 0; ripple-specific extension).
+///                    when N &gt; 0; splashshell-specific extension).
 ///   L;{lastExitCode} = LastExitCode — raw $LASTEXITCODE at command end.
 ///                    Emitted ONLY when a native exe returned non-zero
 ///                    inside this pipeline AND the pipeline overall
 ///                    succeeded (so D is already 0). Surfaced as
 ///                    "LastExit: N" on the proxy status line;
-///                    PowerShell-only, ripple-specific extension.
+///                    PowerShell-only, splashshell-specific extension.
 ///   R;{base64_utf8} = ErrorMessage — one per new $Error entry this
 ///                    pipeline added (up to an adapter-side cap).
 ///                    Payload is base64(UTF-8) so messages with newlines
 ///                    / non-ASCII survive the OSC wire without needing
 ///                    special escaping. Surfaced as the structured
 ///                    `--- errors ---` list in the proxy response;
-///                    PowerShell-only, ripple-specific extension.
+///                    PowerShell-only, splashshell-specific extension.
 ///   T;{N}        = TruncatedErrorCount — number of $Error records the
 ///                    integration script dropped from the OSC R stream
 ///                    because the per-command cap was hit. Distinct
 ///                    from R so the proxy renders truncation as list
 ///                    metadata (`(20 of 25)` header + trailing note)
 ///                    instead of stuffing the marker into the entry
-///                    list. PowerShell-only, ripple-specific extension.
+///                    list. PowerShell-only, splashshell-specific extension.
 ///   P;Cwd={path} = Property (cwd)
 /// </summary>
 public class OscParser
@@ -42,7 +42,7 @@ public class OscParser
 
     // Hard cap on the inter-chunk carry buffer for an in-flight OSC
     // sequence that hasn't seen its terminator yet. Legitimate OSC 633
-    // payloads emitted by ripple integration scripts cap well under 4 KB
+    // payloads emitted by splashshell integration scripts cap well under 4 KB
     // (worst case: OSC R = 1000-char error message base64-encoded
     // → ~1.4 KB); 256 KB leaves a ~60× margin over normal traffic so a
     // multi-chunk straddle of even a verbose payload still parses, while
@@ -69,23 +69,23 @@ public class OscParser
         CommandExecuted,
         CommandFinished,
         Cwd,
-        // Ripple-specific extension: PowerShell's prompt fn emits this with
+        // SplashShell-specific extension: PowerShell's prompt fn emits this with
         // the $Error.Count delta over the just-finished pipeline. Worker
         // captures the latest value into the snapshot so the proxy can
         // render `Errors: N` in the status line.
         ErrorCount,
-        // Ripple-specific extension: raw $LASTEXITCODE at command end,
+        // SplashShell-specific extension: raw $LASTEXITCODE at command end,
         // emitted ONLY when a native exe returned non-zero mid-pipeline
         // AND the overall pipeline succeeded (D == 0). Worker captures
         // the value into the snapshot so the proxy can render
         // `LastExit: N` in the status line alongside the ✓ / ⚠ badge.
         LastExitCode,
-        // Ripple-specific extension: one event per new $Error entry the
+        // SplashShell-specific extension: one event per new $Error entry the
         // pipeline added, payload is base64(UTF-8) of the error record's
         // ToString(). Worker accumulates decoded strings into a list the
         // proxy renders as a structured `--- errors ---` section.
         ErrorMessage,
-        // Ripple-specific extension: how many $Error records were
+        // SplashShell-specific extension: how many $Error records were
         // dropped from the OSC R stream by the integration-side cap.
         // Distinct from ErrorMessage so the proxy can render truncation
         // as list metadata (header `(N of total)` + trailing line)

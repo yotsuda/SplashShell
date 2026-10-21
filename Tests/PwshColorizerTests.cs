@@ -1,6 +1,6 @@
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Sanity tests for PwshColorizer — checks that common syntax elements are
@@ -133,7 +133,7 @@ public class PwshColorizerTests
 
         // 10. Path argument: should pass through without being mis-colored.
         {
-            var cmd = "Set-Location C:\\MyProj\\rippleshell";
+            var cmd = "Set-Location C:\\MyProj\\splashshell";
             var r = PwshColorizer.Colorize(cmd);
             AssertContains(r, $"{Command}Set-Location{Reset}", "cmdlet colored");
             Assert(StripAnsi(r) == cmd, "path text preserved");

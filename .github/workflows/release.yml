@@ -38,15 +38,15 @@ jobs:
           - rid: win-x64
             runner: windows-latest
             platform: win32-x64
-            exe: ripple.exe
+            exe: splashshell.exe
           - rid: linux-x64
             runner: ubuntu-latest
             platform: linux-x64
-            exe: ripple
+            exe: splashshell
           - rid: osx-arm64
             runner: macos-latest
             platform: darwin-arm64
-            exe: ripple
+            exe: splashshell
 
     steps:
       - name: Checkout
@@ -58,10 +58,10 @@ jobs:
           dotnet-version: '9.0.x'
 
       - name: dotnet restore
-        run: dotnet restore ripple.csproj -r ${{ matrix.rid }}
+        run: dotnet restore splashshell.csproj -r ${{ matrix.rid }}
 
       - name: dotnet publish (NativeAOT)
-        run: dotnet publish ripple.csproj -c Release -r ${{ matrix.rid }} -o dist --no-restore
+        run: dotnet publish splashshell.csproj -c Release -r ${{ matrix.rid }} -o dist --no-restore
 
       # Run the full --test suite on the produced binary. This is the
       # real gate — a build that compiles but breaks at runtime on
@@ -78,7 +78,7 @@ jobs:
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ripple-${{ matrix.platform }}
+          name: splashshell-${{ matrix.platform }}
           path: dist/${{ matrix.exe }}
           if-no-files-found: error
           retention-days: 7
@@ -102,7 +102,7 @@ jobs:
       - name: Download win32-x64 artifact
         uses: actions/download-artifact@v8
         with:
-          name: ripple-win32-x64
+          name: splashshell-win32-x64
           path: win32-x64
 
       - name: Azure OIDC login
@@ -115,7 +115,7 @@ jobs:
       - name: Install AzureSignTool
         run: dotnet tool install --global AzureSignTool
 
-      - name: Sign ripple.exe via Azure Key Vault
+      - name: Sign splashshell.exe via Azure Key Vault
         env:
           AZURE_KV_URL: ${{ vars.KEY_VAULT_URL }}
           AZURE_KV_CERT: ${{ vars.SIGNING_CERT_NAME }}
@@ -130,13 +130,13 @@ jobs:
             --azure-key-vault-accesstoken $token `
             --file-digest sha256 `
             --timestamp-rfc3161 'http://timestamp.digicert.com' `
-            --description 'ripple - declarative shell adapter framework' `
-            --description-url 'https://github.com/yotsuda/ripple' `
-            win32-x64/ripple.exe
+            --description 'splashshell - declarative shell adapter framework' `
+            --description-url 'https://github.com/yotsuda/splashshell' `
+            win32-x64/splashshell.exe
           # Sanity check that the signature embedded a cert matching the
           # known thumbprint. Runner trust chain may report UnknownError
           # (self-signed root), so compare by thumbprint, not Status.
-          $sig = Get-AuthenticodeSignature win32-x64/ripple.exe
+          $sig = Get-AuthenticodeSignature win32-x64/splashshell.exe
           if ($sig.SignerCertificate.Thumbprint -ne $env:EXPECTED_THUMBPRINT) {
             throw "Thumbprint mismatch: got $($sig.SignerCertificate.Thumbprint), expected $env:EXPECTED_THUMBPRINT"
           }
@@ -145,8 +145,8 @@ jobs:
       - name: Upload signed win32-x64 artifact (overwrites unsigned)
         uses: actions/upload-artifact@v7
         with:
-          name: ripple-win32-x64
-          path: win32-x64/ripple.exe
+          name: splashshell-win32-x64
+          path: win32-x64/splashshell.exe
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -175,7 +175,7 @@ jobs:
           set -euo pipefail
           tag='${{ github.ref_name }}'
           version="${tag#v}"
-          csproj_version=$(grep -oE '<Version>[^<]+</Version>' ripple.csproj | head -n1 | sed -E 's/<Version>([^<]+)<\/Version>/\1/')
+          csproj_version=$(grep -oE '<Version>[^<]+</Version>' splashshell.csproj | head -n1 | sed -E 's/<Version>([^<]+)<\/Version>/\1/')
           meta_version=$(node -p "require('./npm/package.json').version")
           echo "Tag:     $version"
           echo "csproj:  $csproj_version"
@@ -188,7 +188,7 @@ jobs:
             [[ "$version" == "$pv" ]] || { echo "$plat subpackage version mismatch" >&2; exit 1; }
           done
 
-      # Downloads ripple-win32-x64 (now the SIGNED version, overwritten
+      # Downloads splashshell-win32-x64 (now the SIGNED version, overwritten
       # by the sign-windows job) alongside the unsigned linux-x64 and
       # darwin-arm64 artifacts from the build job.
       - name: Download all platform binaries
@@ -200,11 +200,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp artifacts/ripple-win32-x64/ripple.exe    npm/platforms/win32-x64/bin/ripple.exe
-          cp artifacts/ripple-linux-x64/ripple        npm/platforms/linux-x64/bin/ripple
-          cp artifacts/ripple-darwin-arm64/ripple     npm/platforms/darwin-arm64/bin/ripple
-          chmod +x npm/platforms/linux-x64/bin/ripple
-          chmod +x npm/platforms/darwin-arm64/bin/ripple
+          cp artifacts/splashshell-win32-x64/splashshell.exe    npm/platforms/win32-x64/bin/splashshell.exe
+          cp artifacts/splashshell-linux-x64/splashshell        npm/platforms/linux-x64/bin/splashshell
+          cp artifacts/splashshell-darwin-arm64/splashshell     npm/platforms/darwin-arm64/bin/splashshell
+          chmod +x npm/platforms/linux-x64/bin/splashshell
+          chmod +x npm/platforms/darwin-arm64/bin/splashshell
           # Remove placeholder .gitkeep files so they don't ship in the tarball.
           rm -f npm/platforms/*/bin/.gitkeep
           ls -la npm/platforms/*/bin/
@@ -222,7 +222,7 @@ jobs:
         run: |
           set -euo pipefail
           for plat in win32-x64 linux-x64 darwin-arm64; do
-            echo "=== publishing @ytsuda/ripple-${plat} ==="
+            echo "=== publishing @ytsuda/splashshell-${plat} ==="
             (cd "npm/platforms/${plat}" && npm publish --access public --provenance)
           done
 
@@ -257,7 +257,7 @@ jobs:
       # GitHub release asset `name` must be unique per release, and
       # the `#label` syntax on gh release create sets the display
       # label — NOT the underlying filename. Both linux-x64 and
-      # darwin-arm64 binaries are literally named `ripple` on disk,
+      # darwin-arm64 binaries are literally named `splashshell` on disk,
       # so uploading both collides (HTTP 404 / "asset under the same
       # name already exists"). Copy to uniquely-named files before
       # upload so the on-disk name is the canonical release asset
@@ -269,11 +269,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp npm/platforms/win32-x64/bin/ripple.exe "release-assets/ripple-${{ github.ref_name }}-win32-x64.exe"
-          cp npm/platforms/linux-x64/bin/ripple     "release-assets/ripple-${{ github.ref_name }}-linux-x64"
-          cp npm/platforms/darwin-arm64/bin/ripple  "release-assets/ripple-${{ github.ref_name }}-darwin-arm64"
+          cp npm/platforms/win32-x64/bin/splashshell.exe "release-assets/splashshell-${{ github.ref_name }}-win32-x64.exe"
+          cp npm/platforms/linux-x64/bin/splashshell     "release-assets/splashshell-${{ github.ref_name }}-linux-x64"
+          cp npm/platforms/darwin-arm64/bin/splashshell  "release-assets/splashshell-${{ github.ref_name }}-darwin-arm64"
           gh release create '${{ github.ref_name }}' \
-            --title "ripple ${{ github.ref_name }}" \
+            --title "splashshell ${{ github.ref_name }}" \
             --notes-file release-notes.md \
             --verify-tag \
             release-assets/*

@@ -1,6 +1,6 @@
-using Ripple.Tools;
+using SplashShell.Tools;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Tests for ShellTools post-processing helpers — currently only

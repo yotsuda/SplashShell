@@ -1,18 +1,18 @@
 {
-  "name": "@ytsuda/ripple-linux-x64",
+  "name": "@ytsuda/splashshell-linux-x64",
   "version": "0.14.1",
-  "description": "Linux x64 binary for @ytsuda/ripple.",
+  "description": "Linux x64 binary for splashshell.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yotsuda/ripple.git"
+    "url": "git+https://github.com/yotsuda/splashshell.git"
   },
-  "homepage": "https://github.com/yotsuda/ripple",
+  "homepage": "https://github.com/yotsuda/splashshell",
   "os": ["linux"],
   "cpu": ["x64"],
   "files": [
-    "bin/ripple",
+    "bin/splashshell",
     "README.md"
   ]
 }

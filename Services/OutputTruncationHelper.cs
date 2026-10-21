@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Truncates oversized finalized command output to protect the AI context
 /// window. When the cleaned finalized stream exceeds the threshold, the
 /// full content is spilled to a public temp file and a head+tail preview
 /// is returned inline. Modeled on PowerShell.MCP's OutputTruncationHelper,
-/// but shaped for ripple's worker:
+/// but shaped for splashshell's worker:
 ///
 ///   - The worker-owned cache holds a lease on each spill path, so this
 ///     helper accepts a "live paths" predicate during cleanup to protect
@@ -40,8 +40,8 @@ public class OutputTruncationHelper
     internal const int NewlineScanLimit = 200;
 
     // Public spill directory name under %TEMP% / $TMPDIR. Kept short and
-    // ripple-branded so users can spot it when housekeeping temp.
-    internal const string OutputDirectoryName = "ripple.output";
+    // splashshell-branded so users can spot it when housekeeping temp.
+    internal const string OutputDirectoryName = "splashshell.output";
 
     // Opportunistic cleanup window. Files older than this in the spill
     // directory are deleted on each save, unless the caller reports them
@@ -50,7 +50,7 @@ public class OutputTruncationHelper
 
     // Shared prefix for spill files. The cleanup pass matches on this
     // prefix so unrelated files a user drops in the folder survive.
-    internal const string SpillFilePrefix = "ripple_output_";
+    internal const string SpillFilePrefix = "splashshell_output_";
     private const string SpillFileExtension = ".txt";
     private const string SpillFileGlob = SpillFilePrefix + "*" + SpillFileExtension;
 
@@ -60,12 +60,12 @@ public class OutputTruncationHelper
     private const string TailSeparator = "--- Preview (last ~2000 chars) ---";
     private const string TruncatedSeparatorFormat = "--- truncated ({0} chars omitted) ---";
     private const string OversizeHeaderFormat = "Output too large ({0} characters). Full output saved to: {1}";
-    // Tells the AI how to drill into the spill file using ripple's own
+    // Tells the AI how to drill into the spill file using splashshell's own
     // MCP tools instead of shell commands. Names are deliberately bare
     // (search_files / read_file) so the hint stays valid no matter which
-    // namespace prefix the MCP client applied (ripple / ripple-stable /
-    // ripple-dev / etc.) — the AI resolves that from its tool list.
-    private const string InspectHintFormat = "Inspect with ripple's search_files (pattern=\"<regex>\", path=\"{0}\") or read_file (path=\"{0}\", offset=<line>, limit=<count>).";
+    // namespace prefix the MCP client applied (splash / splash-stable /
+    // splash-dev / etc.) — the AI resolves that from its tool list.
+    private const string InspectHintFormat = "Inspect with splashshell's search_files (pattern=\"<regex>\", path=\"{0}\") or read_file (path=\"{0}\", offset=<line>, limit=<count>).";
     private const string SaveFailedHeaderFormat = "Output too large ({0} characters). Could not save full output to file.";
 
     // The threshold must exceed the combined preview sizes; otherwise the
@@ -116,7 +116,7 @@ public class OutputTruncationHelper
     /// <see cref="DisplayOutput"/> is the input verbatim and
     /// <see cref="OutputTruncationResult.SpillFilePath"/> is <c>null</c>.
     /// Over threshold, the full content is written to
-    /// <c>ripple_output_*.txt</c> and a head+tail preview is returned.
+    /// <c>splashshell_output_*.txt</c> and a head+tail preview is returned.
     /// If the disk write fails, the preview is still returned but the
     /// header line reports the save failure instead of a path, matching
     /// PowerShell.MCP's fallback.
@@ -164,7 +164,7 @@ public class OutputTruncationHelper
     }
 
     /// <summary>
-    /// Deletes <c>ripple_output_*.txt</c> files older than
+    /// Deletes <c>splashshell_output_*.txt</c> files older than
     /// <see cref="MaxFileAgeMinutes"/>, except for any path for which
     /// <paramref name="isLive"/> returns true. The worker passes a
     /// predicate backed by its undrained-cache lease set so spill files
@@ -338,7 +338,7 @@ internal sealed class DefaultFileSystem : IOutputSpillFileSystem
 
     // Owner-only directory mode (0700). Applied on Unix so sibling users
     // on a shared host (where $TMPDIR falls back to /tmp) can't enumerate
-    // ripple's spill directory. Windows keeps default ACLs — %TEMP% is
+    // splashshell's spill directory. Windows keeps default ACLs — %TEMP% is
     // per-user and already restricted.
     internal const UnixFileMode SpillDirectoryMode =
         UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -437,12 +437,12 @@ internal sealed class DefaultFileSystem : IOutputSpillFileSystem
         catch (IOException ex)
         {
             Console.Error.WriteLine(
-                $"[ripple] warn: could not set permissions on '{path}': {ex.Message}");
+                $"[splashshell] warn: could not set permissions on '{path}': {ex.Message}");
         }
         catch (UnauthorizedAccessException ex)
         {
             Console.Error.WriteLine(
-                $"[ripple] warn: not permitted to set permissions on '{path}': {ex.Message}");
+                $"[splashshell] warn: not permitted to set permissions on '{path}': {ex.Message}");
         }
         catch (PlatformNotSupportedException)
         {

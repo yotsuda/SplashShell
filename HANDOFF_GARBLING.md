@@ -1,6 +1,6 @@
 # 引継ぎ: 長行 CRLF 警告の garbling — 解決メモ
 
-ripple のドッグフード中、別 AI から「長い git CRLF 警告 (~100+ chars) が文字化けする」フィードバックが届いたバグの調査・修正記録。
+splashshell のドッグフード中、別 AI から「長い git CRLF 警告 (~100+ chars) が文字化けする」フィードバックが届いたバグの調査・修正記録。
 
 ## 報告された症状
 
@@ -9,7 +9,7 @@ ripple のドッグフード中、別 AI から「長い git CRLF 警告 (~100+ 
   warning: in the working copy of 'LilySharp.Core/Rendering/FontStyle.cs',
   LF will be replaced by CRLF the next time Git touches it
 
-ripple 表示:
+splashshell 表示:
   - FontSitle.cs        (FontStyle.cs の y → i)
   - IDrawuches itxt.cs  (IDrawingContext.cs のはず)
   - Shareches iter.cs   (SharedRenderer.cs のはず)
@@ -89,8 +89,8 @@ LF で生成された phantom blank row は Render の trim で消えるか、�
 
 ## End-to-End 検証手順
 
-1. `Build.ps1` を実行 → `dist/ripple.exe` 更新 (npm/dist にもコピー)
-2. ripple-dev MCP server を再起動 (process kill → Claude Code が次回 tool call で再起動)
+1. `Build.ps1` を実行 → `dist/splashshell.exe` 更新 (npm/dist にもコピー)
+2. splash-dev MCP server を再起動 (process kill → Claude Code が次回 tool call で再起動)
 3. 再現 sandbox で確認:
    ```pwsh
    cd C:\Temp\crlf-garbling-test

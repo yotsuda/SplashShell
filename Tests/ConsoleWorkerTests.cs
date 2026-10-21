@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// E2E test: launch ConsoleWorker in --console mode, send commands via Named Pipe.
@@ -62,7 +62,7 @@ public class ConsoleWorkerTests
         // ReplaceOscTitle — rewrites shell-emitted OSC 0/1/2 title
         // sequences with the proxy-supplied desired title so shells
         // like bash that encode `user@host: cwd` in their PROMPT_COMMAND
-        // can't clobber the owned-console window title ripple just set.
+        // can't clobber the owned-console window title splashshell just set.
         // The function runs on every chunk the read loop produces, so
         // split-chunk inputs are a realistic failure mode — covered
         // below. Each test declares its own `tail` so the scenarios
@@ -494,7 +494,7 @@ public class ConsoleWorkerTests
         // on every dotnet build.
         {
             var worker = BuildDetachedWorker();
-            const string spillPath = @"C:\fake-temp\ripple.output\ripple_output_wire_test.txt";
+            const string spillPath = @"C:\fake-temp\splashshell.output\splashshell_output_wire_test.txt";
             var seeded = new ConsoleWorker.CommandResult(
                 Output: "Output too large (20000 characters). Full output saved to: " + spillPath,
                 ExitCode: 0,
@@ -559,7 +559,7 @@ public class ConsoleWorkerTests
             var now = new DateTimeOffset(2026, 4, 18, 12, 0, 0, TimeSpan.Zero);
             var clock = new CacheTestClock(now);
             var fs = new CacheTestFileSystem();
-            var spillDir = @"C:\fake-temp\ripple.output";
+            var spillDir = @"C:\fake-temp\splashshell.output";
             var helper = new OutputTruncationHelper(fs, clock, spillDir);
 
             var worker = BuildDetachedWorker();
@@ -567,7 +567,7 @@ public class ConsoleWorkerTests
 
             // Seed a spill file that is ALREADY past the age cutoff. The
             // live-lease predicate is the only thing keeping it around.
-            var spillPath = Path.Combine(spillDir, "ripple_output_lease_test.txt");
+            var spillPath = Path.Combine(spillDir, "splashshell_output_lease_test.txt");
             fs.PutFile(spillPath, "huge-output-body", now.AddMinutes(-240));
 
             var seeded = new ConsoleWorker.CommandResult(
@@ -1000,7 +1000,7 @@ public class ConsoleWorkerTests
     private static ConsoleWorker BuildDetachedWorker()
     {
         return new ConsoleWorker(
-            pipeName: "RP.unit-test",
+            pipeName: "SP.unit-test",
             proxyPid: Environment.ProcessId,
             shell: "pwsh.exe",
             cwd: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
@@ -1077,7 +1077,7 @@ public class ConsoleWorkerTests
 
         Console.WriteLine("=== ConsoleWorker E2E Tests ===");
 
-        // Find ripple executable
+        // Find splashshell executable
         var exePath = Process.GetCurrentProcess().MainModule?.FileName;
         if (exePath == null)
         {
@@ -1095,7 +1095,7 @@ public class ConsoleWorkerTests
         var launcher = new Services.ProcessLauncher();
         int workerPid = launcher.LaunchConsoleWorker(proxyPid, agentId, shell, cwd);
 
-        var pipeName = $"RP.{proxyPid}.{agentId}.{workerPid}";
+        var pipeName = $"SP.{proxyPid}.{agentId}.{workerPid}";
         Console.WriteLine($"  Pipe: {pipeName}, Worker PID: {workerPid}");
 
         // Wait for pipe to be ready (up to 30s)
@@ -1127,7 +1127,7 @@ public class ConsoleWorkerTests
 
         // Test 3: execute simple command
         {
-            var command = OperatingSystem.IsWindows() ? "Write-Output 'hello ripple'" : "echo 'hello ripple'";
+            var command = OperatingSystem.IsWindows() ? "Write-Output 'hello splashshell'" : "echo 'hello splashshell'";
             Console.WriteLine($"  Executing: {command}");
             var resp = await SendRequest(pipeName, w => { w.WriteString("type", "execute"); w.WriteString("command", command); w.WriteNumber("timeout", 10000); }, TimeSpan.FromSeconds(15));
 
@@ -1140,7 +1140,7 @@ public class ConsoleWorkerTests
             Console.WriteLine($"  ExitCode: {exitCode}, TimedOut: {timedOut}, Cwd: {cwdResult}");
 
             Assert(!timedOut, "Command did not time out");
-            Assert(output.Contains("hello ripple"), "Output contains expected text");
+            Assert(output.Contains("hello splashshell"), "Output contains expected text");
             Assert(exitCode == 0, "Exit code is 0");
             Assert(cwdResult != null, "Cwd is reported");
         }
@@ -1169,16 +1169,16 @@ public class ConsoleWorkerTests
         }
 
         // Test 6: session persistence — a variable set in one execute is readable in the next.
-        // This guards the core value proposition of ripple: persistent shell state across
+        // This guards the core value proposition of splashshell: persistent shell state across
         // AI tool calls. If the worker ever loses state (e.g. spawns a subshell per execute),
         // this test catches it immediately.
         {
             var setCmd = OperatingSystem.IsWindows()
-                ? "$script:RIPPLE_SESSION_TEST = 'persistent-42'"
-                : "export RIPPLE_SESSION_TEST='persistent-42'";
+                ? "$script:SPLASHSHELL_SESSION_TEST = 'persistent-42'"
+                : "export SPLASHSHELL_SESSION_TEST='persistent-42'";
             var getCmd = OperatingSystem.IsWindows()
-                ? "Write-Output $script:RIPPLE_SESSION_TEST"
-                : "echo \"$RIPPLE_SESSION_TEST\"";
+                ? "Write-Output $script:SPLASHSHELL_SESSION_TEST"
+                : "echo \"$SPLASHSHELL_SESSION_TEST\"";
 
             await SendRequest(pipeName, w => { w.WriteString("type", "execute"); w.WriteString("command", setCmd); w.WriteNumber("timeout", 10000); }, TimeSpan.FromSeconds(15));
             var resp = await SendRequest(pipeName, w => { w.WriteString("type", "execute"); w.WriteString("command", getCmd); w.WriteNumber("timeout", 10000); }, TimeSpan.FromSeconds(15));
@@ -1191,7 +1191,7 @@ public class ConsoleWorkerTests
         // heredoc-style delivery on bash; either path must preserve output ordering.
         // Note: we don't assert exitCode here because pwsh's $LASTEXITCODE only updates
         // on native-command invocations; a prior `cmd /c exit 42` leaks into this test.
-        // That is a pwsh semantic, not a ripple bug.
+        // That is a pwsh semantic, not a splashshell bug.
         {
             var multilineCmd = OperatingSystem.IsWindows()
                 ? "foreach ($i in 1..3) {\n    Write-Output \"line $i\"\n}"
@@ -1421,7 +1421,7 @@ public class ConsoleWorkerTests
         // and returns status="obsolete". The shell (PTY) must remain alive afterwards
         // so the human user can keep working in the terminal.
         {
-            var unownedPipe = $"RP.{workerPid}";
+            var unownedPipe = $"SP.{workerPid}";
             var resp = await SendRequest(unownedPipe, w =>
             {
                 w.WriteString("type", "claim");
@@ -1459,7 +1459,7 @@ public class ConsoleWorkerTests
 
     /// <summary>
     /// Cross-shell smoke test. The main <see cref="Run"/> suite only covers pwsh
-    /// because that's ripple's primary target; this runs a smaller set of
+    /// because that's splashshell's primary target; this runs a smaller set of
     /// assertions against Windows PowerShell 5.1 (powershell.exe) and cmd.exe so
     /// both are exercised end-to-end from the Pipe protocol.
     ///
@@ -1489,8 +1489,8 @@ public class ConsoleWorkerTests
                 shellExe: "powershell.exe",
                 simpleEcho: "Write-Output 'hello ps51'",
                 simpleEchoExpect: "hello ps51",
-                setVar: "$script:RIPPLE_MS_TEST = 'ps51-persist'",
-                getVar: "$global:LASTEXITCODE = 0; Write-Output $script:RIPPLE_MS_TEST",
+                setVar: "$script:SPLASHSHELL_MS_TEST = 'ps51-persist'",
+                getVar: "$global:LASTEXITCODE = 0; Write-Output $script:SPLASHSHELL_MS_TEST",
                 getVarExpect: "ps51-persist",
                 multiLine: "foreach ($i in 1..3) {\n    Write-Output \"ps51-line $i\"\n}",
                 multiLineExpects: new[] { "ps51-line 1", "ps51-line 2", "ps51-line 3" },
@@ -1500,15 +1500,15 @@ public class ConsoleWorkerTests
                 shellExe: "cmd.exe",
                 simpleEcho: "echo hello cmd",
                 simpleEchoExpect: "hello cmd",
-                setVar: "set RIPPLE_MS_TEST=cmd-persist",
-                getVar: "echo %RIPPLE_MS_TEST%",
+                setVar: "set SPLASHSHELL_MS_TEST=cmd-persist",
+                getVar: "echo %SPLASHSHELL_MS_TEST%",
                 getVarExpect: "cmd-persist",
                 // Multi-line cmd goes through a tempfile .cmd batch (see
                 // HandleExecuteAsync). Verifies both that the tempfile path
                 // works and that cmd batch block syntax (nested blocks with
                 // line breaks) survives the round-trip. cwd-independent —
                 // uses a variable set inside the block.
-                multiLine: "set _RIPPLE_MSH=ok\nif \"%_RIPPLE_MSH%\"==\"ok\" (\n    echo cmd-line-a\n    echo cmd-line-b\n) else (\n    echo cmd-else\n)",
+                multiLine: "set _SPLASHSHELL_MSH=ok\nif \"%_SPLASHSHELL_MSH%\"==\"ok\" (\n    echo cmd-line-a\n    echo cmd-line-b\n) else (\n    echo cmd-else\n)",
                 multiLineExpects: new[] { "cmd-line-a", "cmd-line-b" },
                 // cmd's PROMPT fires a fake D;0 after every command — exit code
                 // assertions would always see 0, so don't bother.
@@ -1518,8 +1518,8 @@ public class ConsoleWorkerTests
                 shellExe: "bash.exe",
                 simpleEcho: "echo hello bash",
                 simpleEchoExpect: "hello bash",
-                setVar: "export RIPPLE_MS_TEST=bash-persist",
-                getVar: "echo \"$RIPPLE_MS_TEST\"",
+                setVar: "export SPLASHSHELL_MS_TEST=bash-persist",
+                getVar: "echo \"$SPLASHSHELL_MS_TEST\"",
                 getVarExpect: "bash-persist",
                 // Multi-line bash goes through a tempfile .sh dot-source
                 // (see HandleExecuteAsync). Also exercises the bash
@@ -1571,7 +1571,7 @@ public class ConsoleWorkerTests
 
         // Read the embedded integration script the same way ConsoleWorker does.
         string? scriptBody;
-        using (var stream = typeof(ConsoleWorker).Assembly.GetManifestResourceStream("Ripple.ShellIntegration.integration.ps1"))
+        using (var stream = typeof(ConsoleWorker).Assembly.GetManifestResourceStream("SplashShell.ShellIntegration.integration.ps1"))
         {
             if (stream == null)
             {
@@ -1585,7 +1585,7 @@ public class ConsoleWorkerTests
         }
         Assert(true, "integration.ps1 embedded resource located");
 
-        var tmp = Path.Combine(Path.GetTempPath(), $"ripple-psrl-guard-{Guid.NewGuid():N}.ps1");
+        var tmp = Path.Combine(Path.GetTempPath(), $"splashshell-psrl-guard-{Guid.NewGuid():N}.ps1");
         await File.WriteAllTextAsync(tmp, scriptBody);
 
         try
@@ -1660,7 +1660,7 @@ public class ConsoleWorkerTests
             return (pass, fail);
         }
 
-        var pipeName = $"RP.{proxyPid}.{agentId}.{workerPid}";
+        var pipeName = $"SP.{proxyPid}.{agentId}.{workerPid}";
 
         try
         {

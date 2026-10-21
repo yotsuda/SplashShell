@@ -1,11 +1,11 @@
-# ripple shell integration for zsh
+# splashshell shell integration for zsh
 # Injects OSC 633 escape sequences for command lifecycle tracking.
-# Sourced automatically by ripple console worker.
+# Sourced automatically by splashshell console worker.
 
-if [[ "$__RIPPLE_INJECTED" == "1" ]]; then
+if [[ "$__SPLASHSHELL_INJECTED" == "1" ]]; then
     return
 fi
-__RIPPLE_INJECTED=1
+__SPLASHSHELL_INJECTED=1
 
 __rp_osc() {
     printf '\e]633;%s\a' "$1"

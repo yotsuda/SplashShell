@@ -1,4 +1,4 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Pure utility for resolving a shell / REPL launch argument

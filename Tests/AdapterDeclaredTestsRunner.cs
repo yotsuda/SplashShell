@@ -1,9 +1,9 @@
 ﻿using System.Diagnostics;
 using System.Text.RegularExpressions;
-using Ripple.Services;
-using Ripple.Services.Adapters;
+using SplashShell.Services;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Runs each loaded adapter's tests: block against a real worker.
@@ -11,12 +11,12 @@ namespace Ripple.Tests;
 /// The point is two-fold:
 ///
 /// 1. Adapter authors (including community contributors via
-///    ~/.ripple/adapters/ in Phase C milestone 1) can declare
+///    ~/.splashshell/adapters/ in Phase C milestone 1) can declare
 ///    tests: blocks in YAML alongside their adapter and run them
-///    via `ripple.exe --test --e2e` to confirm the adapter actually
+///    via `splashshell.exe --test --e2e` to confirm the adapter actually
 ///    works end-to-end, without writing any C#.
 ///
-/// 2. ripple gets a generic quality gate: every adapter that ships
+/// 2. splashshell gets a generic quality gate: every adapter that ships
 ///    with the binary has its tests: block exercised on every CI
 ///    run, so a regression in either the adapter YAML or the
 ///    shared framework code (BuildCommandLine, env block, OSC
@@ -102,7 +102,7 @@ public static class AdapterDeclaredTestsRunner
             return (false, true);
         }
 
-        var pipeName = $"RP.{proxyPid}.{agentId}.{workerPid}";
+        var pipeName = $"SP.{proxyPid}.{agentId}.{workerPid}";
 
         try
         {
@@ -217,7 +217,7 @@ public static class AdapterDeclaredTestsRunner
             return (pass, fail);
         }
 
-        var pipeName = $"RP.{proxyPid}.{agentId}.{workerPid}";
+        var pipeName = $"SP.{proxyPid}.{agentId}.{workerPid}";
 
         try
         {

@@ -6,15 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>ripple</AssemblyName>
-    <RootNamespace>Ripple</RootNamespace>
+    <AssemblyName>splashshell</AssemblyName>
+    <RootNamespace>SplashShell</RootNamespace>
     <Version>0.14.1</Version>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <StripSymbols>true</StripSymbols>
     <Authors>Yoshifumi Tsuda</Authors>
     <Company>Yoshifumi Tsuda</Company>
-    <Product>Ripple</Product>
+    <Product>SplashShell</Product>
     <Description>REPL-sharing MCP server for AI co-driving — shells (bash, pwsh, cmd, zsh), language REPLs, and debuggers over ConPTY</Description>
     <Copyright>Copyright (c) 2026 Yoshifumi Tsuda</Copyright>
   </PropertyGroup>

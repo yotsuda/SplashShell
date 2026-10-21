@@ -1,7 +1,7 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
-/// Single source of truth for the status-line format that ripple
+/// Single source of truth for the status-line format that splashshell
 /// prepends to every execute_command / wait_for_completion /
 /// cached-drain response. Invoked from two sites:
 ///

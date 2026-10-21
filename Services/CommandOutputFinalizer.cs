@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Slice-reader-driven cleaner that turns a raw

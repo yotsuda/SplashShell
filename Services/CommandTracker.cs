@@ -1,13 +1,13 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Tracks command lifecycle using OSC 633 events.
 /// Runs in the console worker process.
 ///
-/// Scope (post ripple issue #1 refactor):
+/// Scope (post splashshell issue #1 refactor):
 ///   - detect command boundaries (OSC C / OSC D / OSC A plus the cmd.exe
 ///     and regex-prompt fallbacks) and translate them into raw-capture
 ///     offsets on a <see cref="CommandOutputCapture"/>.
@@ -297,7 +297,7 @@ public class CommandTracker
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        // 0 is the "interactive" sentinel — caller wants ripple to flip
+        // 0 is the "interactive" sentinel — caller wants splashshell to flip
         // to cache mode as soon as possible so the MCP response comes
         // back without blocking on a shell waiting for user input.
         // Any other value is clamped to the MCP 170s ceiling so the

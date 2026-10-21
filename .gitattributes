@@ -1,5 +1,5 @@
 # Normalize line endings so files authored on different platforms, or
-# files written by ripple's own MCP write_file tool (which emits LF),
+# files written by splashshell's own MCP write_file tool (which emits LF),
 # don't trigger "LF will be replaced by CRLF" warnings every commit.
 #
 # `text=auto` lets git detect text vs binary. For detected text files,

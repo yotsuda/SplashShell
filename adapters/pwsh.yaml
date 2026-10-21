@@ -28,7 +28,7 @@ init:
   hook_type: precommand_lookup_action
   delivery: launch_command
   tempfile:
-    prefix: .ripple-integration-
+    prefix: .splashshell-integration-
     extension: .ps1
   init_invocation_template: "Import-Module PSReadLine -ErrorAction SilentlyContinue; . '{tempfile_path}'; Remove-Item '{tempfile_path}' -ErrorAction SilentlyContinue"
   script_resource: integration.ps1
@@ -75,11 +75,11 @@ input:
   # PSReadLine's input line cap.
   multiline_delivery: encoded_scriptblock
   tempfile:
-    prefix: .ripple-exec-
+    prefix: .splashshell-exec-
     extension: .ps1
-    path_template: "{temp_dir}/.ripple-exec-{pid}-{guid}.ps1"
+    path_template: "{temp_dir}/.splashshell-exec-{pid}-{guid}.ps1"
     invocation_template: ". '{path}'; Remove-Item '{path}' -ErrorAction SilentlyContinue"
-    history_filter: '\.ripple-exec-.*\.ps1'
+    history_filter: '\.splashshell-exec-.*\.ps1'
     cleanup_on_start: true
     stale_ttl_hours: 24
 

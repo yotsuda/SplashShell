@@ -1,5 +1,5 @@
-;;;; ripple Armed Bear Common Lisp REPL integration — installs OSC
-;;;; 633 emission into ABCL's top-level REPL prompt hook so ripple
+;;;; splashshell Armed Bear Common Lisp REPL integration — installs OSC
+;;;; 633 emission into ABCL's top-level REPL prompt hook so splashshell
 ;;;; can track command boundaries the same way it does for pwsh /
 ;;;; bash / zsh / python / node / racket / ccl.
 ;;;;
@@ -8,7 +8,7 @@
 ;;;;   ABCL reads + evals + prints →
 ;;;;   the REPL loop calls (funcall top-level::*repl-prompt-fun* stream) →
 ;;;;   our wrapper prints "OSC D;0  OSC P;Cwd=...  OSC A  ? " →
-;;;;   ripple's OscParser sees the markers and resolves the command.
+;;;;   splashshell's OscParser sees the markers and resolves the command.
 ;;;;
 ;;;; ABCL's default prompt is printed by the function stored in
 ;;;; `top-level::*repl-prompt-fun*` and looks like `CL-USER(N): `
@@ -29,26 +29,26 @@
 
 (in-package :cl-user)
 
-(defparameter *ripple-first-prompt* t)
-(defparameter *ripple-last-cwd* nil)
+(defparameter *splashshell-first-prompt* t)
+(defparameter *splashshell-last-cwd* nil)
 
-(defun ripple-cwd ()
+(defun splashshell-cwd ()
   (handler-case (namestring *default-pathname-defaults*)
     (error () nil)))
 
-(defun ripple-print-prompt (stream)
+(defun splashshell-print-prompt (stream)
   (let ((esc (code-char #x1B))
         (bel (code-char #x07)))
     ;; D;0 between commands. ABCL has no per-expression exit code,
     ;; same as Python / Racket / CCL.
-    (unless *ripple-first-prompt*
+    (unless *splashshell-first-prompt*
       (format stream "~C]633;D;0~C" esc bel))
-    (setf *ripple-first-prompt* nil)
+    (setf *splashshell-first-prompt* nil)
     ;; P;Cwd when the working directory changed since the last prompt.
-    (let ((cwd (ripple-cwd)))
-      (when (and cwd (not (equal cwd *ripple-last-cwd*)))
+    (let ((cwd (splashshell-cwd)))
+      (when (and cwd (not (equal cwd *splashshell-last-cwd*)))
         (format stream "~C]633;P;Cwd=~A~C" esc cwd bel)
-        (setf *ripple-last-cwd* cwd)))
+        (setf *splashshell-last-cwd* cwd)))
     ;; A;prompt-start.
     (format stream "~C]633;A~C" esc bel)
     ;; The visible prompt. Matches the main mode regex `^\? $` in
@@ -61,23 +61,23 @@
 ;; prompt call. Rebinding here installs our hook for every
 ;; subsequent prompt — no kernel-redefine warning gate like CCL
 ;; needed because ABCL treats this as an ordinary dynamic variable.
-(setf top-level::*repl-prompt-fun* #'ripple-print-prompt)
+(setf top-level::*repl-prompt-fun* #'splashshell-print-prompt)
 
-;;; Multi-line command delivery helper. ripple writes the command body
-;;; to a .ripple-exec-*.lisp tempfile and sends a single-line
-;;; (ripple-exec-file "...") call so the whole block is one OSC A-to-A
+;;; Multi-line command delivery helper. splashshell writes the command body
+;;; to a .splashshell-exec-*.lisp tempfile and sends a single-line
+;;; (splashshell-exec-file "...") call so the whole block is one OSC A-to-A
 ;;; boundary regardless of how many top-level forms it contains.
 ;;; Definitions leak into CL-USER because LOAD uses the calling
 ;;; package's namespace.
-(defun ripple-exec-file (path)
+(defun splashshell-exec-file (path)
   (unwind-protect
        (load path)
     (handler-case (delete-file path)
       (error () nil))))
 
-;;; Self-delete the integration tempfile so a long-running ripple
+;;; Self-delete the integration tempfile so a long-running splashshell
 ;;; process doesn't leave stale files in TEMP. Gated on filename
-;;; matching ".ripple-integration-" so accidentally running this file
+;;; matching ".splashshell-integration-" so accidentally running this file
 ;;; from a developer checkout (e.g. probing ABCL with the canonical
 ;;; source) does NOT wipe the source out from under the repository.
 ;;; ABCL has already read and loaded this file by the time this form
@@ -85,6 +85,6 @@
 (handler-case
     (let ((p *load-pathname*))
       (when (and p
-                 (search ".ripple-integration-" (namestring p)))
+                 (search ".splashshell-integration-" (namestring p)))
         (delete-file p)))
   (error () nil))

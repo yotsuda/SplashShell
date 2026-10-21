@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Light VT-100 / ECMA-48 interpreter — a fixed-viewport terminal emulator

@@ -5,7 +5,7 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Ripple.Tools;
+namespace SplashShell.Tools;
 
 /// <summary>
 /// File operation tools — compatible with Claude Code's built-in tools.
@@ -163,7 +163,7 @@ public class FileTools
 
         var dir = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(dir)) dir = ".";
-        var tempFile = Path.Combine(dir, $".{Path.GetFileName(path)}.ripple-{Guid.NewGuid():N}.tmp");
+        var tempFile = Path.Combine(dir, $".{Path.GetFileName(path)}.splashshell-{Guid.NewGuid():N}.tmp");
 
         try
         {

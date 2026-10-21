@@ -1,6 +1,19 @@
 # Changelog
 
-All notable changes to ripple are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
+All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+**Back to the original name: splashshell.** "ripple" was too generic to find and didn't say it is a shell tool. The npm package is `splashshell` again (platform binaries: `@ytsuda/splashshell-{win32-x64,linux-x64,darwin-arm64}`), the binary is `splashshell(.exe)`, and the README registers the MCP server as `splash`. `@ytsuda/ripple` will be deprecated in favour of it.
+
+### Changed
+
+- **Renamed ripple → splashshell everywhere.** Namespaces (`SplashShell.*`), binary and csproj, `--help` / log prefixes, temp directories (`%TEMP%\splashshell.output`, `splashshell.capture`), tempfile prefixes (`.splashshell-exec-*`, `.splashshell-integration-*`), named-pipe prefix (`RP.` → `SP.`), and integration-script identifiers. Old and new builds no longer see each other's consoles.
+- **External adapter directory moved to `~/.splashshell/adapters`.** `~/.ripple/adapters` is not loaded; if it still holds YAMLs and the new directory doesn't exist, startup prints a WARNING and `list_shells` reports it under `load_issues.legacy_directory`.
+
+### Fixed
+
+- **Multi-line commands in python / node / racket / ccl / abcl.** The v0.8.0 rename left the tempfile helpers in those integration scripts under their old `splash` names while the adapters invoked `_ripple_exec_file` / `ripple-exec-file`, so every multi-line command failed (e.g. node: `ReferenceError: _ripple_exec_file is not defined`).
 
 ## [0.14.1] - 2026-05-26
 

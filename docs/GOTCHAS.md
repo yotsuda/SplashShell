@@ -65,7 +65,7 @@ don't turn this into an archive.
 - **`SW_SHOWNOACTIVATE` on `CreateProcessW`.** Spawning a worker
   with `CREATE_NEW_CONSOLE` alone makes Windows move keyboard focus
   to the new console by default — if the user is typing in their
-  editor when a console launches, their keystrokes land in ripple's
+  editor when a console launches, their keystrokes land in splashshell's
   shell until they notice and re-focus, and those buffered bytes
   get prepended to the next AI command. `STARTF_USESHOWWINDOW +
   SW_SHOWNOACTIVATE` in `STARTUPINFOW` shows the window without
@@ -73,7 +73,7 @@ don't turn this into an archive.
 - **AppLocker blocks spawns from `%USERPROFILE%`** on locked-down
   corporate boxes, surfacing only when ConPTY attaches the
   pseudoconsole (error 5 = ACCESS_DENIED). `Process.Start` from the
-  same user-dir path works fine, so it's specifically the ripple
+  same user-dir path works fine, so it's specifically the splashshell
   `--console`-mode ConPTY spawn being filtered. Binaries in
   `C:\Program Files\**` are whitelisted. Affects cold-start CCL
   (user-dir install), homebrew Racket (Program Files is fine),
@@ -172,7 +172,7 @@ don't turn this into an archive.
   banner output and confuses the ready-phase settle. `abcl.yaml`
   passes `--add-opens java.base/java.lang=ALL-UNNAMED` to
   `java.exe` to silence it.
-- **ABCL default prompt is `CL-USER(N): `, not `? `.** The ripple
+- **ABCL default prompt is `CL-USER(N): `, not `? `.** The splashshell
   integration overrides `top-level::*repl-prompt-fun*` to emit
   literal `? ` instead so both Common Lisp adapters (CCL and ABCL)
   share the same mode regex `^\? $`. If a future tweak restores
@@ -203,7 +203,7 @@ don't turn this into an archive.
   the `^`/`$` anchors and `\G`-anchors at scan position so the same
   regex consumes the redrawn prompt prefix under `fuzzy_byte_match`.
 - **PostgreSQL for psql adapter tests** needs libpq env vars in
-  the user-scope registry. The ripple worker launches with a clean
+  the user-scope registry. The splashshell worker launches with a clean
   environment block (`LaunchWithCleanEnvironment` in
   `ProcessLauncher.cs`, `bInherit=false` in
   `CreateEnvironmentBlock`), so `$env:PGPORT` set in the calling

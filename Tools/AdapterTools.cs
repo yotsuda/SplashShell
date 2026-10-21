@@ -1,14 +1,14 @@
 using ModelContextProtocol.Server;
 using System.ComponentModel;
 using System.Text.Json;
-using Ripple.Services;
-using Ripple.Services.Adapters;
+using SplashShell.Services;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Tools;
+namespace SplashShell.Tools;
 
 /// <summary>
-/// MCP tools that expose ripple's adapter registry to AI consumers.
-/// Moves the "what shells / REPLs does this ripple build know about?"
+/// MCP tools that expose splashshell's adapter registry to AI consumers.
+/// Moves the "what shells / REPLs does this splashshell build know about?"
 /// query off the startup-stderr banner and onto an explicit, structured
 /// tool call — AIs that need the list get the list; runs that do not
 /// stay quiet.
@@ -21,7 +21,7 @@ namespace Ripple.Tools;
 public class AdapterTools
 {
     [McpServerTool]
-    [Description("List every registered value this ripple build accepts as the `shell` argument to execute_command / start_console — shells (bash, pwsh, cmd, zsh), REPLs (python, node, fsi, jshell, groovy, lua, racket, sbcl, ccl, abcl, deno, sqlite3), and debuggers (pdb, perldb, jdb). Use this when a caller asks which shells/REPLs are available, when deciding which `shell` value to pass, or when troubleshooting why an expected shell is not usable. Any absolute path can also be passed as `shell` (e.g. `C:\\tools\\myrepl.exe`) — ripple will launch whatever lives at that path even when it is not in this list, but without a matching adapter it runs in a minimal mode: no prompt-boundary detection, no exit-code reporting, and no cwd tracking. Drop a YAML in ~/.ripple/adapters/ to make a custom REPL first-class (it then shows up here with full metadata) — canonical external-adapter examples include duckdb and psql. Returns a JSON object with a `shells` array and a `load_issues` object. Each shell entry carries name, aliases, description, family (shell | repl | debugger), source (embedded — shipped in the binary — or external — loaded from ~/.ripple/adapters), executable (the resolved absolute path start_console / execute_command would actually launch — null when the name / override is not on PATH), and executable_note (a short explanation when executable is null, e.g. 'not found in PATH; tried: pwsh'). `load_issues` surfaces parse_errors, collisions, and overrides from startup; empty arrays mean a clean load.")]
+    [Description("List every registered value this splashshell build accepts as the `shell` argument to execute_command / start_console — shells (bash, pwsh, cmd, zsh), REPLs (python, node, fsi, jshell, groovy, lua, racket, sbcl, ccl, abcl, deno, sqlite3), and debuggers (pdb, perldb, jdb). Use this when a caller asks which shells/REPLs are available, when deciding which `shell` value to pass, or when troubleshooting why an expected shell is not usable. Any absolute path can also be passed as `shell` (e.g. `C:\\tools\\myrepl.exe`) — splashshell will launch whatever lives at that path even when it is not in this list, but without a matching adapter it runs in a minimal mode: no prompt-boundary detection, no exit-code reporting, and no cwd tracking. Drop a YAML in ~/.splashshell/adapters/ to make a custom REPL first-class (it then shows up here with full metadata) — canonical external-adapter examples include duckdb and psql. Returns a JSON object with a `shells` array and a `load_issues` object. Each shell entry carries name, aliases, description, family (shell | repl | debugger), source (embedded — shipped in the binary — or external — loaded from ~/.splashshell/adapters), executable (the resolved absolute path start_console / execute_command would actually launch — null when the name / override is not on PATH), and executable_note (a short explanation when executable is null, e.g. 'not found in PATH; tried: pwsh'). `load_issues` surfaces parse_errors, collisions, and overrides from startup; empty arrays mean a clean load.")]
     public static string ListShells()
     {
         var registry = AdapterRegistry.Default;
@@ -98,6 +98,9 @@ public class AdapterTools
             if (report is not null)
                 foreach (var o in report.Overrides) w.WriteStringValue(o);
             w.WriteEndArray();
+
+            if (AdapterRegistry.LegacyDirectoryNotice is { } legacyNotice)
+                w.WriteString("legacy_directory", legacyNotice);
 
             w.WriteEndObject();
 

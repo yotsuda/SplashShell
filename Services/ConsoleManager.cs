@@ -4,19 +4,19 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using Ripple.Services.Adapters;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Manages shell console processes via Named Pipe discovery.
-/// Pipe naming: RP.{proxyPid}.{agentId}.{consolePid} (owned) / RP.{consolePid} (unowned)
+/// Pipe naming: SP.{proxyPid}.{agentId}.{consolePid} (owned) / SP.{consolePid} (unowned)
 /// Category naming: each proxy instance gets a unique category (Animals, Gems, etc.)
 /// and assigns names from that category to consoles.
 /// </summary>
 public class ConsoleManager
 {
-    public const string PipePrefix = "RP";
+    public const string PipePrefix = "SP";
 
     private readonly ProcessLauncher _launcher;
     private readonly object _lock = new();
@@ -39,8 +39,8 @@ public class ConsoleManager
         (typeof(ConsoleManager).Assembly.GetName().Version ?? new Version(0, 0)).ToString(3);
 
     // Shared memory for category allocation (same pattern as PowerShell.MCP)
-    private static readonly string SharedMemoryFile = Path.Combine(Path.GetTempPath(), "Ripple.AllocatedConsoleCategories.dat");
-    private const string MutexName = "Ripple.AllocatedConsoleCategories";
+    private static readonly string SharedMemoryFile = Path.Combine(Path.GetTempPath(), "SplashShell.AllocatedConsoleCategories.dat");
+    private const string MutexName = "SplashShell.AllocatedConsoleCategories";
     private const int MaxEntries = 64;
     private const int EntrySize = 8;        // 4 bytes PID + 4 bytes category index
     private const int HeaderSize = 8;       // 4 bytes magic + 4 bytes count
@@ -138,7 +138,7 @@ public class ConsoleManager
         // first fresh launch where the user didn't supply an explicit cwd —
         // whatever the shell's own startup picked (typically $HOME) is
         // recorded here and used later when the AI calls start_console
-        // without a cwd argument and ripple needs to restore the logical
+        // without a cwd argument and splashshell needs to restore the logical
         // shell to its "home". Keyed by shell_path, same as ShellCwd.
         // Remains UNKNOWN (missing key) until such a natural fresh launch
         // has happened; design.md §3-B covers the fallback behavior.
@@ -360,7 +360,7 @@ public class ConsoleManager
             }
         }
 
-        // Launch ripple.exe --console mode with ConPTY.
+        // Launch splashshell.exe --console mode with ConPTY.
         // Banner/reason passed as CLI args so the worker can display them before the first prompt.
         int pid = _launcher.LaunchConsoleWorker(ProxyPid, agentId, resolvedShell, cwd, banner, reason);
 
@@ -413,7 +413,7 @@ public class ConsoleManager
         // tool-call window. Callers that ask for longer get a clean
         // preemptive-timeout response at 170s and can keep polling
         // via wait_for_completion. 0 is the "interactive" sentinel —
-        // ripple flips to cache mode as soon as the pipeline is on the
+        // splashshell flips to cache mode as soon as the pipeline is on the
         // PTY so execute_command returns immediately and the drain
         // wrapper salvages the result on the next tool call.
         timeoutSeconds = Math.Clamp(timeoutSeconds, 0, MaxExecuteTimeoutSeconds);
@@ -756,7 +756,7 @@ public class ConsoleManager
 
         // Out-of-band notice attached to the success result, used when we
         // silently corrected for a user-initiated cwd change in the source
-        // console so the AI sees what ripple did on its behalf.
+        // console so the AI sees what splashshell did on its behalf.
         string? routingNotice = null;
 
         if (isSwitching && sourceCwd != null && sameShellFamily)
@@ -873,7 +873,7 @@ public class ConsoleManager
             // a source console reach this branch with sourceCwd == null.
             // For those cases probe the *target* console's cwd directly so
             // the refuse message always carries it — the AI's confidence
-            // on the retry shouldn't depend on whether ripple happened to
+            // on the retry shouldn't depend on whether splashshell happened to
             // be switching from a known source.
             string? liveCwd = sourceCwd;
             if (string.IsNullOrEmpty(liveCwd))
@@ -1071,7 +1071,7 @@ public class ConsoleManager
                     Pid = consolePid,
                     Switched = true,
                     DisplayName = deadName,
-                    Output = $"Console {deadName} exited (shell process gone). Pipeline NOT executed — re-execute and ripple will spin up a fresh console if needed.",
+                    Output = $"Console {deadName} exited (shell process gone). Pipeline NOT executed — re-execute and splashshell will spin up a fresh console if needed.",
                 };
             }
 
@@ -1138,7 +1138,7 @@ public class ConsoleManager
                 Pid = consolePid,
                 Switched = true,
                 DisplayName = deadName,
-                Output = $"Console {deadName} died (pipe broken). Pipeline NOT executed — re-execute and ripple will spin up a fresh console.",
+                Output = $"Console {deadName} died (pipe broken). Pipeline NOT executed — re-execute and splashshell will spin up a fresh console.",
             };
         }
     }
@@ -1472,7 +1472,7 @@ public class ConsoleManager
                 }
 
                 // Unowned console — claim it under the discovering
-                // agent's id so the resulting RP.{proxy}.{agent}.{pid}
+                // agent's id so the resulting SP.{proxy}.{agent}.{pid}
                 // pipe lands in this agent's routing partition. Worker
                 // and proxy must agree on the agent_id baked into the
                 // pipe name; passing the same value in both the claim
@@ -1947,7 +1947,7 @@ public class ConsoleManager
                 // AI command's text and would otherwise leak across into
                 // a user busy line as a stale label. When the worker IS
                 // running an AI command, prefer LastAiCommand (it's the
-                // clean original without any cd preamble ripple injected),
+                // clean original without any cd preamble splashshell injected),
                 // falling back to the worker's text if the proxy never
                 // recorded one.
                 var workerRunning = statusResp.TryGetProperty("runningCommand", out var rc)
@@ -2145,9 +2145,9 @@ public class ConsoleManager
     // --- Pipe enumeration ---
 
     /// <summary>
-    /// Enumerates ripple Named Pipes.
+    /// Enumerates splashshell Named Pipes.
     /// Windows: \\.\pipe\SP.*
-    /// Linux/macOS: /tmp/CoreFxPipe_RP.*
+    /// Linux/macOS: /tmp/CoreFxPipe_SP.*
     /// </summary>
     public IEnumerable<string> EnumeratePipes(int? proxyPid = null, string? agentId = null)
     {
@@ -2198,7 +2198,7 @@ public class ConsoleManager
 
     /// <summary>
     /// Enumerate unowned pipes — those whose original proxy has exited.
-    /// Format: RP.{consolePid} (2 segments) vs owned RP.{proxyPid}.{agentId}.{consolePid} (4 segments).
+    /// Format: SP.{consolePid} (2 segments) vs owned SP.{proxyPid}.{agentId}.{consolePid} (4 segments).
     /// </summary>
     public IEnumerable<string> EnumerateUnownedPipes()
     {
@@ -2223,8 +2223,8 @@ public class ConsoleManager
 
     /// <summary>
     /// Extract the owning agent_id from an owned pipe name
-    /// (<c>RP.{proxyPid}.{agentId}.{consolePid}</c>). Returns null for
-    /// unowned pipes (<c>RP.{consolePid}</c>, 2 segments) or malformed
+    /// (<c>SP.{proxyPid}.{agentId}.{consolePid}</c>). Returns null for
+    /// unowned pipes (<c>SP.{consolePid}</c>, 2 segments) or malformed
     /// names. Treat null as "no owner — don't update per-agent state"; a
     /// subsequent claim will attach the console to a specific agent and
     /// regenerate the pipe name in the owned form.

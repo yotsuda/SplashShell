@@ -6,9 +6,9 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Ripple.Services.Adapters;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Console worker process: runs in --console mode.
@@ -23,7 +23,7 @@ public class ConsoleWorker
     // Worker logs go to a file, NOT to Console.Error.
     // The worker's visible console (Console.Out) is reserved for mirroring PTY output.
     // Anything to stderr would also appear there, mixed with PTY data.
-    private static readonly string LogFile = Path.Combine(Path.GetTempPath(), $"ripple-worker-{Environment.ProcessId}.log");
+    private static readonly string LogFile = Path.Combine(Path.GetTempPath(), $"splashshell-worker-{Environment.ProcessId}.log");
     private static void Log(string msg) { try { File.AppendAllText(LogFile, $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { } }
 
     /// <summary>
@@ -35,7 +35,7 @@ public class ConsoleWorker
         try
         {
             var cutoff = DateTime.UtcNow.AddHours(-24);
-            foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), "ripple-worker-*.log"))
+            foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), "splashshell-worker-*.log"))
             {
                 try
                 {
@@ -45,12 +45,12 @@ public class ConsoleWorker
                 catch { /* in use by another live worker, or locked — skip */ }
             }
             // Multi-line command tempfiles — HandleExecuteAsync writes the
-            // command body to `.ripple-exec-{pid}-{guid}.ps1` and deletes
+            // command body to `.splashshell-exec-{pid}-{guid}.ps1` and deletes
             // it inline via `Remove-Item` after dot-sourcing. If the
             // worker crashes or the shell dies mid-dot-source the delete
             // never runs, so sweep stale ones older than 24 hours here
             // on startup just like we do for the logs.
-            foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), ".ripple-exec-*.ps1"))
+            foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), ".splashshell-exec-*.ps1"))
             {
                 try
                 {
@@ -138,7 +138,7 @@ public class ConsoleWorker
     // adapter-specific EstimateCursorCol approximation that caused PSReadLine
     // history recall to paint over the active prompt after ~5-10 AI commands
     // (see scratch/unix-vt-parity.md). On Windows ConPTY intercepts DSR
-    // before ripple sees it, so this field is maintained but its cursor is
+    // before splashshell sees it, so this field is maintained but its cursor is
     // not consulted — the cost is per-byte CSI parsing overhead on the read
     // loop, expected <5% on large outputs.
     private VtLiteState _vtState = new(30, 200);
@@ -186,7 +186,7 @@ public class ConsoleWorker
     private readonly Dictionary<long, TaskCompletionSource<CommandResult>> _inlineDeliveriesById = new();
     // Display identity supplied by the proxy at claim / set_title time.
     // Baked into every finalized CommandResult's statusLine so cache
-    // entries stay self-describing — §7 of the ripple issue #1 plan.
+    // entries stay self-describing — §7 of the splashshell issue #1 plan.
     private string? _displayName;
     private bool _ready;
     private volatile int _outputLength;
@@ -206,7 +206,7 @@ public class ConsoleWorker
 
     /// <summary>
     /// Current console status for get_status requests. Cache ownership
-    /// moved from the tracker to the worker in ripple issue #1, so
+    /// moved from the tracker to the worker in splashshell issue #1, so
     /// "completed" is derived from the worker's cached-result list.
     /// </summary>
     private string Status
@@ -488,7 +488,7 @@ public class ConsoleWorker
             && !string.IsNullOrEmpty(envVar) && !string.IsNullOrEmpty(fileName)
             && _adapter.IntegrationScript is string rcScript)
         {
-            var rcDir = Path.Combine(Path.GetTempPath(), $".ripple-{_shellFamily}-{Environment.ProcessId}");
+            var rcDir = Path.Combine(Path.GetTempPath(), $".splashshell-{_shellFamily}-{Environment.ProcessId}");
             Directory.CreateDirectory(rcDir);
             // Line endings are normalised to LF before write: the shells
             // that read rc files under this delivery mode (zsh on MSYS2,
@@ -519,7 +519,7 @@ public class ConsoleWorker
         // first OSC A that WaitForReady gates on. The outer terminal emulator
         // answers DSR with the real cursor position, and that reply has to
         // reach the shell for PSReadLine to continue. If input forwarding
-        // starts after WaitForReady the reply sits in ripple's stdin buffer
+        // starts after WaitForReady the reply sits in splashshell's stdin buffer
         // long enough that PSReadLine either times out on DSR wait
         // (degraded-mode rendering — wrong cursor row) or consumes the
         // buffered reply as typed characters once forwarding catches up
@@ -587,7 +587,7 @@ public class ConsoleWorker
         // Wait for PromptStart marker from shell integration (confirms OSC pipeline is working)
         // Wait until the shell reports its first OSC A (PromptStart).
         // No wall-clock timeout: a cold pwsh startup + Defender first-
-        // scan of ripple.exe + Import-Module PSReadLine + sourcing
+        // scan of splashshell.exe + Import-Module PSReadLine + sourcing
         // integration.ps1 can take arbitrary real time, and any fallback
         // "proceed without OSC markers" path lets the worker accept AI
         // commands before the shell is actually interactive — the next
@@ -793,7 +793,7 @@ public class ConsoleWorker
                     prefix.Append(ExpandTemplate(reasonTpl, ("reason", _reason.Replace("'", "''"))));
                 if (prefix.Length > 0) prefix.AppendLine("Write-Host");
 
-                var tmpPrefix = _adapter?.Init.Tempfile?.Prefix ?? ".ripple-integration-";
+                var tmpPrefix = _adapter?.Init.Tempfile?.Prefix ?? ".splashshell-integration-";
                 var tmpExt = _adapter?.Init.Tempfile?.Extension ?? ".ps1";
                 var tmpFile = Path.Combine(
                     Path.GetTempPath(),
@@ -831,7 +831,7 @@ public class ConsoleWorker
             replAdapter.IntegrationScript is { } replScript &&
             !string.IsNullOrEmpty(replAdapter.Process.CommandTemplate))
         {
-            var tmpPrefix = replAdapter.Init.Tempfile?.Prefix ?? ".ripple-integration-";
+            var tmpPrefix = replAdapter.Init.Tempfile?.Prefix ?? ".splashshell-integration-";
             var tmpExt = replAdapter.Init.Tempfile?.Extension ?? "";
             var tmpFile = Path.Combine(
                 Path.GetTempPath(),
@@ -899,7 +899,7 @@ public class ConsoleWorker
         // but no integration script. `{init_invocation}` is NOT
         // substituted here — adapters on this path must not reference
         // it. ExpandTemplate additionally applies %ENVVAR% expansion
-        // so paths like `%LOCALAPPDATA%\ripple-deps\...` resolve.
+        // so paths like `%LOCALAPPDATA%\splashshell-deps\...` resolve.
         if (!_isPwshFamily && shellName != "cmd" &&
             _adapter is { } cmdTplAdapter &&
             !string.IsNullOrEmpty(cmdTplAdapter.Process.CommandTemplate))
@@ -933,8 +933,8 @@ public class ConsoleWorker
             result = result.Replace("{" + name + "}", value);
         // After the named-placeholder substitution, also expand Windows
         // `%ENVVAR%` references so adapter authors can reference user-
-        // specific paths like `%LOCALAPPDATA%\ripple-deps\...` without
-        // ripple having to mint a new named placeholder for every
+        // specific paths like `%LOCALAPPDATA%\splashshell-deps\...` without
+        // splashshell having to mint a new named placeholder for every
         // possible env var. No-op on non-Windows (the method just
         // returns the input unchanged there).
         if (OperatingSystem.IsWindows())
@@ -1019,7 +1019,7 @@ public class ConsoleWorker
             // Windows temp path directly since the worker and child share
             // the filesystem, then teach the shell how to find it in its
             // own namespace (/mnt/c/... for WSL, /c/... for MSYS2).
-            var windowsPath = Path.Combine(Path.GetTempPath(), $".ripple-integration-{Environment.ProcessId}.sh");
+            var windowsPath = Path.Combine(Path.GetTempPath(), $".splashshell-integration-{Environment.ProcessId}.sh");
             var scriptContent = script.Replace("\r\n", "\n");
             await File.WriteAllTextAsync(windowsPath, scriptContent, ct);
 
@@ -1035,11 +1035,11 @@ public class ConsoleWorker
         {
             // Linux/macOS: heredoc the script into the child's own /tmp so
             // we don't need the worker to see the child's filesystem.
-            var tmpFile = $"/tmp/.ripple-integration-{Environment.ProcessId}.sh";
+            var tmpFile = $"/tmp/.splashshell-integration-{Environment.ProcessId}.sh";
             var injection = new StringBuilder();
-            injection.AppendLine($"cat > {tmpFile} << 'RIPPLE_EOF'");
+            injection.AppendLine($"cat > {tmpFile} << 'SPLASHSHELL_EOF'");
             injection.AppendLine(script.TrimEnd());
-            injection.AppendLine("RIPPLE_EOF");
+            injection.AppendLine("SPLASHSHELL_EOF");
             injection.AppendLine($"source {tmpFile}; rm -f {tmpFile}");
             await WriteToPty(injection.ToString(), ct);
         }
@@ -1894,7 +1894,7 @@ public class ConsoleWorker
     /// Forward a slice of OSC-stripped PTY output to the worker's visible
     /// console so the human user sees what the AI is doing. Rewrites any
     /// OSC 0 (set window title) sequences on the way so the title stays as
-    /// ripple's "#PID Name" tag instead of being overwritten by whatever
+    /// splashshell's "#PID Name" tag instead of being overwritten by whatever
     /// the shell's prompt decided to set.
     /// </summary>
     private void MirrorToVisible(string text)
@@ -1918,12 +1918,12 @@ public class ConsoleWorker
     /// <summary>
     /// Scan recent PTY output for in-band terminal queries from the hosted
     /// shell and inject synthetic responses back into the PTY input. On Unix
-    /// the inner forkpty has no real terminal emulator behind it — ripple is
+    /// the inner forkpty has no real terminal emulator behind it — splashshell is
     /// the middleman relaying bytes between the outer xfce4-terminal /
     /// Terminal.app and the shell — so line-editor libraries that sync their
     /// internal state by querying the terminal (PSReadLine fires DSR on
     /// startup, various REPLs probe DA1 / DA2) never see a reply and can
-    /// hang indefinitely waiting for one. Answering here keeps ripple a
+    /// hang indefinitely waiting for one. Answering here keeps splashshell a
     /// pure relay on Windows (the real ConPTY handles these queries itself,
     /// so the loop below no-ops unless the specific sequence actually
     /// appears) while unblocking the Unix path.
@@ -1935,7 +1935,7 @@ public class ConsoleWorker
     /// the reply races back through the stdin relay into the shell — the
     /// shell's line editor then treats the duplicate reply as typed
     /// characters and prints garbage like "R24" or "21R" into the command
-    /// buffer. Answering on ripple's side and swallowing the query is the
+    /// buffer. Answering on splashshell's side and swallowing the query is the
     /// single-authoritative path.
     ///
     /// Currently handled:
@@ -1947,7 +1947,7 @@ public class ConsoleWorker
     ///     origin) falls back to a static "near the bottom" row plus
     ///     EstimateCursorCol so PSReadLine's startup-sync DSR round-trip
     ///     lands somewhere plausible. This path is Unix-only in practice:
-    ///     ConPTY on Windows intercepts DSR before ripple ever sees it.
+    ///     ConPTY on Windows intercepts DSR before splashshell ever sees it.
     ///
     /// Future queries to consider: CSI c / CSI &gt; c (DA1 / DA2 device
     /// attribute probes), CSI 14 t / CSI 18 t (window pixel / cell size),
@@ -2648,7 +2648,7 @@ public class ConsoleWorker
         // The arrival of this execute_command is definitive proof that the prior
         // command's response channel has been lost — the caller cannot both be
         // awaiting the prior result and issuing a new execute at the same time
-        // (ripple has no concept of "target console" in the tool shape — each
+        // (splashshell has no concept of "target console" in the tool shape — each
         // new execute replaces the previous expectation). Flip the in-flight
         // command to cache mode so its result gets appended to _cachedResults
         // and surfaces on the next drain instead of being silently discarded.
@@ -2761,7 +2761,7 @@ public class ConsoleWorker
             }
             else
             {
-                var tmpFile = Path.Combine(Path.GetTempPath(), $".ripple-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.ps1");
+                var tmpFile = Path.Combine(Path.GetTempPath(), $".splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.ps1");
                 var ptyInput = $". '{tmpFile}'; Remove-Item '{tmpFile}' -ErrorAction SilentlyContinue";
 
                 // Work out how many terminal rows the dot-source + Remove-Item
@@ -2785,7 +2785,7 @@ public class ConsoleWorker
             // batch file, `call` it from the PTY as a single-line input, then
             // `del` it. `@echo off` up front suppresses re-echo of each line
             // inside the batch so the output mirrors single-line cmd usage.
-            var tmpFile = Path.Combine(Path.GetTempPath(), $"ripple-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.cmd");
+            var tmpFile = Path.Combine(Path.GetTempPath(), $"splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.cmd");
             var body = "@echo off\r\n" + command.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
             await File.WriteAllTextAsync(tmpFile, body, ct);
             ptyPayload = $"call \"{tmpFile}\" & del \"{tmpFile}\"" + enter;
@@ -2800,7 +2800,7 @@ public class ConsoleWorker
             // .sh file and dot-source it so the shell parses the whole block
             // as a single source file. State (variables, functions, cwd)
             // persists because dot-sourcing runs in the caller's scope.
-            var windowsPath = Path.Combine(Path.GetTempPath(), $"ripple-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.sh");
+            var windowsPath = Path.Combine(Path.GetTempPath(), $"splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.sh");
             var body = command.Replace("\r\n", "\n");
             if (!body.EndsWith('\n')) body += "\n";
             await File.WriteAllTextAsync(windowsPath, body, ct);
@@ -2835,12 +2835,12 @@ public class ConsoleWorker
             //
             // The body is written to adapter.input.tempfile.{prefix,extension}
             // and the adapter-supplied invocation_template (e.g.
-            // _ripple_exec_file(r"{path}") for python) is sent to the PTY
+            // _splashshell_exec_file(r"{path}") for python) is sent to the PTY
             // as a single line. The helper referenced by the template is
             // expected to have been registered by the adapter's
             // init.script_resource at REPL startup and is responsible for
             // cleanup so interrupted commands still delete their tempfile.
-            var tmpPrefix = _adapter.Input.Tempfile.Prefix ?? ".ripple-exec-";
+            var tmpPrefix = _adapter.Input.Tempfile.Prefix ?? ".splashshell-exec-";
             var tmpExt = _adapter.Input.Tempfile.Extension ?? "";
             var tmpFile = Path.Combine(
                 Path.GetTempPath(),
@@ -2961,7 +2961,7 @@ public class ConsoleWorker
         // This replaces the old adapter-level clear_line approach
         // (which depended on the shell's readline supporting Ctrl-A +
         // Ctrl-K and didn't work at all for shells without a line
-        // editor). The hold gate operates at ripple's own forwarding
+        // editor). The hold gate operates at splashshell's own forwarding
         // layer, above the shell, so it works universally.
         _holdUserInput = true;
         // From here to the end of the method, any early return calls
@@ -3536,7 +3536,7 @@ public class ConsoleWorker
     /// <summary>
     /// Wait until the capture's Length has stopped growing for at
     /// least <paramref name="stableMs"/>, or until a 2×stable ceiling
-    /// elapses. This is ripple's post-prompt settle — moved here from
+    /// elapses. This is splashshell's post-prompt settle — moved here from
     /// the old proxy-side drain_post_output assembly — so the
     /// finalizer can include cmd / bash trailing bytes that arrive
     /// just after OSC A but still belong to the command result.
@@ -3961,7 +3961,7 @@ public class ConsoleWorker
     /// (opener in chunk N, body or terminator in chunk N+1). Without
     /// state, a split opener leaks into the visible stream and the
     /// terminal interprets it as an open-ended title write — the shell's
-    /// title ends up displayed instead of ripple's desired one. The
+    /// title ends up displayed instead of splashshell's desired one. The
     /// <paramref name="pendingTail"/> ref parameter carries a
     /// not-yet-classified or not-yet-terminated OSC fragment forward
     /// between calls: on entry it's prepended to the current chunk, on
@@ -4234,7 +4234,7 @@ public class ConsoleWorker
             // Show a prominent banner so the human user understands what happened:
             // AI/MCP control has been detached, but the shell itself is still usable.
             WriteBannerText(
-                $"This console is no longer managed by ripple (worker v{_myVersion.ToString(3)}).",
+                $"This console is no longer managed by splashshell (worker v{_myVersion.ToString(3)}).",
                 $"A newer proxy (v{proxyVer}) tried to re-claim this console. The shell is still available for you to use directly, but AI commands via MCP will no longer route here. Close the window when you're done.",
                 isReuse: true);
             Log($"Claim refused: proxy v{proxyVer} > worker v{_myVersion}. Marking obsolete.");
@@ -4275,7 +4275,7 @@ public class ConsoleWorker
 
     private static int GetProxyPidFromPipeName(string pipeName)
     {
-        // RP.{proxyPid}.{agentId}.{consolePid}
+        // SP.{proxyPid}.{agentId}.{consolePid}
         var parts = pipeName.Split('.');
         return parts.Length >= 2 && int.TryParse(parts[1], out var pid) ? pid : 0;
     }
@@ -4359,13 +4359,13 @@ public class ConsoleWorker
 
         if (proxyPid == null || agentId == null || shell == null)
         {
-            Console.Error.WriteLine("Usage: ripple --console --proxy-pid <pid> --agent-id <id> --shell <shell> [--cwd <dir>]");
+            Console.Error.WriteLine("Usage: splashshell --console --proxy-pid <pid> --agent-id <id> --shell <shell> [--cwd <dir>]");
             return 1;
         }
 
         cwd ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        // Pipe name: RP.{proxyPid}.{agentId}.{ownPid}
+        // Pipe name: SP.{proxyPid}.{agentId}.{ownPid}
         var ownPid = Environment.ProcessId;
         var pipeName = $"{ConsoleManager.PipePrefix}.{proxyPid}.{agentId}.{ownPid}";
 

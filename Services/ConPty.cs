@@ -2,9 +2,9 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
-using static Ripple.Services.Win32Native;
+using static SplashShell.Services.Win32Native;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Windows ConPTY (Pseudo Console) P/Invoke wrapper.
@@ -188,7 +188,7 @@ public static class ConPty
         bool inheritEnvironment,
         IReadOnlyDictionary<string, string>? envOverrides)
     {
-        var pipeName = $@"\\.\pipe\ripple-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        var pipeName = $@"\\.\pipe\splashshell-{Environment.ProcessId}-{Guid.NewGuid():N}";
 
         // Create server-side Named Pipes
         var inPipeName = pipeName + "-in";

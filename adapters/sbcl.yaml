@@ -29,7 +29,7 @@ aliases:
 
 process:
   # --noinform suppresses the banner, --no-sysinit / --no-userinit skip
-  # system and user init files so ripple's REPL is reproducible across
+  # system and user init files so splashshell's REPL is reproducible across
   # boxes, --load runs our integration before dropping to the REPL.
   # Same pattern CCL uses with slightly different flag spellings.
   command_template: '"{shell_path}" --noinform --no-sysinit --no-userinit --load {init_invocation}'
@@ -62,7 +62,7 @@ init:
   hook_type: prompt_variable        # sb-int:*repl-prompt-fun* override
   delivery: launch_command
   tempfile:
-    prefix: .ripple-integration-
+    prefix: .splashshell-integration-
     extension: .lisp
   init_invocation_template: '"{tempfile_path}"'
   script_resource: integration.sbcl.lisp
@@ -98,13 +98,13 @@ input:
     char_literal_prefix: '#\'
     # Same reader-macro set as CCL / ABCL — no datum_comment_prefix
     # (Common Lisp uses #+nil for that idiom, handled inside the
-    # reader rather than at ripple's input layer).
+    # reader rather than at splashshell's input layer).
   multiline_delivery: tempfile
   tempfile:
-    prefix: .ripple-exec-
+    prefix: .splashshell-exec-
     extension: .lisp
-    path_template: "{temp_dir}/.ripple-exec-{pid}-{guid}.lisp"
-    invocation_template: '(ripple-exec-file "{path}")'
+    path_template: "{temp_dir}/.splashshell-exec-{pid}-{guid}.lisp"
+    invocation_template: '(splashshell-exec-file "{path}")'
   chunk_delay_ms: 0
 
 modes:
@@ -155,8 +155,8 @@ tests:
 
   - name: "stateful: defparameter persists across commands"
     setup_sequence:
-      - eval: "(defparameter *ripple-sbcl-test* 'persist-ok)"
-    eval: "*ripple-sbcl-test*"
+      - eval: "(defparameter *splashshell-sbcl-test* 'persist-ok)"
+    eval: "*splashshell-sbcl-test*"
     expect: 'PERSIST-OK'
 
   - name: "reader macro: block comment #| |# ignored"

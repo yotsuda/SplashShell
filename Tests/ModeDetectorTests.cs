@@ -1,7 +1,7 @@
-using Ripple.Services;
-using Ripple.Services.Adapters;
+using SplashShell.Services;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 public static class ModeDetectorTests
 {

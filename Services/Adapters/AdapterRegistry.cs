@@ -1,4 +1,4 @@
-namespace Ripple.Services.Adapters;
+namespace SplashShell.Services.Adapters;
 
 /// <summary>
 /// Immutable in-memory registry of loaded adapters, keyed by canonical name
@@ -45,18 +45,54 @@ public sealed class AdapterRegistry
     }
 
     /// <summary>
-    /// Default external adapter directory: ~/.ripple/adapters. User-dropped
+    /// Default external adapter directory: ~/.splashshell/adapters. User-dropped
     /// YAMLs here override embedded adapters of the same name, so a user
-    /// iterating on a local adapter doesn't need to rebuild ripple.
+    /// iterating on a local adapter doesn't need to rebuild splashshell.
     /// </summary>
     public static string DefaultExternalDirectory =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".splashshell",
+            "adapters");
+
+    /// <summary>
+    /// External adapter directory used while the project was named ripple
+    /// (v0.8.0–v0.14.1). Never loaded — its presence only drives
+    /// <see cref="LegacyDirectoryNotice"/> so users who dropped YAMLs there
+    /// find out why their overrides stopped applying.
+    /// </summary>
+    public static string LegacyExternalDirectory =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".ripple",
             "adapters");
 
     /// <summary>
-    /// Load all adapters shipped with the ripple binary. Parse errors for
+    /// Move-your-files notice, or null when there is nothing to move: the
+    /// legacy directory holds no YAMLs, or the user already created the
+    /// new directory (we take that as having migrated).
+    /// </summary>
+    public static string? LegacyDirectoryNotice
+    {
+        get
+        {
+            try
+            {
+                if (Directory.Exists(DefaultExternalDirectory)) return null;
+                if (!Directory.Exists(LegacyExternalDirectory)) return null;
+                if (!Directory.EnumerateFiles(LegacyExternalDirectory, "*.yaml").Any()) return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+            return $"Custom adapters in {LegacyExternalDirectory} are no longer loaded "
+                + $"(ripple was renamed to splashshell). Move them to {DefaultExternalDirectory}.";
+        }
+    }
+
+    /// <summary>
+    /// Load all adapters shipped with the splashshell binary. Parse errors for
     /// individual adapters are surfaced via the returned LoadReport, not
     /// thrown.
     /// </summary>
@@ -112,9 +148,9 @@ public sealed class AdapterRegistry
                     {
                         // A collision is user-actionable whenever an external
                         // YAML is involved on either side: the user dropped
-                        // the duplicate in ~/.ripple/adapters and can fix it
+                        // the duplicate in ~/.splashshell/adapters and can fix it
                         // by renaming or removing. Pure embedded-vs-embedded
-                        // collisions can only happen on a broken ripple
+                        // collisions can only happen on a broken splashshell
                         // build, so the user cannot fix them — keep those
                         // AI-facing via list_adapters only.
                         bool userActionable =
@@ -200,7 +236,7 @@ public sealed class AdapterRegistry
     /// is true when a file in the user's external adapter directory is
     /// involved on at least one side of the clash — the user can fix it
     /// by renaming or removing that YAML. Pure embedded-vs-embedded
-    /// collisions cannot happen in a correctly shipped ripple build, so
+    /// collisions cannot happen in a correctly shipped splashshell build, so
     /// those are flagged false and kept off the silent-mode stderr.
     /// </summary>
     public record Collision(bool IsUserActionable, string Message);
@@ -215,10 +251,10 @@ public sealed class AdapterRegistry
 
         /// <summary>
         /// True when at least one parse error or collision involves an
-        /// external YAML (the user's own ~/.ripple/adapters file).
+        /// external YAML (the user's own ~/.splashshell/adapters file).
         /// Those are the issues the user can act on, so silent-mode
         /// (MCP server / worker) emits only this subset on stderr —
-        /// embedded-only failures are ripple bugs the user cannot fix,
+        /// embedded-only failures are splashshell bugs the user cannot fix,
         /// and firing them at every AI prompt is noise with no path to
         /// resolution. The AI can still inspect everything via the
         /// list_adapters MCP tool.

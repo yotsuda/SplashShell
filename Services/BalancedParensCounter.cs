@@ -1,6 +1,6 @@
-using Ripple.Services.Adapters;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Scans a block of input text against an adapter's

@@ -2,7 +2,7 @@ schema: 1
 name: lua
 version: 0.1.0
 description: >
-  Lua's standard command-line interpreter driven as a ripple REPL
+  Lua's standard command-line interpreter driven as a splashshell REPL
   adapter. Interactive mode is entered by launching `lua` with no
   script argument. Primary prompt is `> `, continuation is `>> `
   when a statement spans multiple lines. Used for quick Lua evaluation
@@ -128,13 +128,13 @@ tests:
 
   - name: "state: global variable persists across commands"
     setup_sequence:
-      - eval: "ripple_test = 100"
-    eval: "=ripple_test + 1"
+      - eval: "splashshell_test = 100"
+    eval: "=splashshell_test + 1"
     expect: '^101$'
 
   - name: "built-in function: string.upper"
-    eval: '=string.upper("ripple")'
-    expect: '^RIPPLE$'
+    eval: '=string.upper("splashshell")'
+    expect: '^SPLASHSHELL$'
 
   - name: "table construction and length"
     eval: "=#{1,2,3,4,5}"

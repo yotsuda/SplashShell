@@ -48,7 +48,7 @@ init:
   hook_type: prompt_variable        # ccl::print-listener-prompt override
   delivery: launch_command
   tempfile:
-    prefix: .ripple-integration-
+    prefix: .splashshell-integration-
     extension: .lisp
   init_invocation_template: '"{tempfile_path}"'
   script_resource: integration.lisp
@@ -86,13 +86,13 @@ input:
     # closest CL idiom is the `#+nil expr` reader conditional, which
     # works through `read` without needing a counter extension because
     # the conditional consumption happens inside CL's reader, not at
-    # ripple's input layer. So no datum_comment_prefix here.
+    # splashshell's input layer. So no datum_comment_prefix here.
   multiline_delivery: tempfile
   tempfile:
-    prefix: .ripple-exec-
+    prefix: .splashshell-exec-
     extension: .lisp
-    path_template: "{temp_dir}/.ripple-exec-{pid}-{guid}.lisp"
-    invocation_template: '(ripple-exec-file "{path}")'
+    path_template: "{temp_dir}/.splashshell-exec-{pid}-{guid}.lisp"
+    invocation_template: '(splashshell-exec-file "{path}")'
   chunk_delay_ms: 0
 
 modes:
@@ -163,8 +163,8 @@ tests:
 
   - name: "stateful: defparameter persists across commands"
     setup_sequence:
-      - eval: "(defparameter *ripple-test* 'persist-ok)"
-    eval: "*ripple-test*"
+      - eval: "(defparameter *splashshell-test* 'persist-ok)"
+    eval: "*splashshell-test*"
     expect: 'PERSIST-OK'
 
   - name: "reader macro: block comment #| |# ignored"

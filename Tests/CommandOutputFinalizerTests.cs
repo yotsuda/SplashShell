@@ -1,6 +1,6 @@
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Unit tests for <see cref="CommandOutputFinalizer"/> and its companion
@@ -239,7 +239,7 @@ public static class CommandOutputFinalizerTests
         // real-terminal CR semantics (cursor reset, no row clear), a
         // shorter rewrite leaves the prior tail visible — same as what
         // the human sees on the live console. Verified empirically
-        // against Git Bash via ripple MCP (commit 7951cc3 follow-up).
+        // against Git Bash via splashshell MCP (commit 7951cc3 follow-up).
         // Programs that intend to fully redraw a line emit `\r\x1b[K`
         // or `\x1b[2K\r`; bare \r alone is a positioning instruction.
         {
@@ -553,19 +553,19 @@ public static class CommandOutputFinalizerTests
         // Tempfile-shaped paths are command data, not proof that a line is
         // implementation noise. Preserve JSON and surrounding text verbatim.
         {
-            const string raw = """{"Marker":"probe","Path":"C:\\Temp\\.ripple-exec-123-abcdef.ps1","Value":22}""";
+            const string raw = """{"Marker":"probe","Path":"C:\\Temp\\.splashshell-exec-123-abcdef.ps1","Value":22}""";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-content-json: JSON containing a generated-script path is preserved — got '{cleaned}'");
         }
         {
-            const string raw = "before\nsome text C:\\Temp\\.ripple-exec-123-abcdef.ps1 is data\nafter";
+            const string raw = "before\nsome text C:\\Temp\\.splashshell-exec-123-abcdef.ps1 is data\nafter";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-content-windows: Windows path and surrounding lines are preserved — got '{cleaned.Replace("\n", "\\n")}'");
         }
         {
-            const string raw = "before\nsome text /tmp/.ripple-exec-123-abcdef.sh is data\nafter";
+            const string raw = "before\nsome text /tmp/.splashshell-exec-123-abcdef.sh is data\nafter";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-content-posix: POSIX path and surrounding lines are preserved — got '{cleaned.Replace("\n", "\\n")}'");
@@ -577,7 +577,7 @@ public static class CommandOutputFinalizerTests
 
         // PowerShell ConciseView with Windows-native tempfile path.
         {
-            var raw = "Get-Item: C:\\Users\\u\\AppData\\Local\\Temp\\.ripple-exec-12345-abcdef0123.ps1:5\n"
+            var raw = "Get-Item: C:\\Users\\u\\AppData\\Local\\Temp\\.splashshell-exec-12345-abcdef0123.ps1:5\n"
                    + "Line |\n"
                    + "   5 | Get-Item C:\\nope\n"
                    + "     | ~~~~~~~~~~~~~~~~\n"
@@ -593,7 +593,7 @@ public static class CommandOutputFinalizerTests
 
         // bash (WSL) — POSIX path + .sh extension.
         {
-            var raw = "bash: /tmp/ripple-exec-12345-abcdef0123.sh: line 3: nope: command not found\nreal tail line";
+            var raw = "bash: /tmp/splashshell-exec-12345-abcdef0123.sh: line 3: nope: command not found\nreal tail line";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-preserve-bash: path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
@@ -603,7 +603,7 @@ public static class CommandOutputFinalizerTests
 
         // cmd.exe — .cmd extension + Windows-native path.
         {
-            var raw = "C:\\Temp\\ripple-exec-12345-abcdef.cmd was not expected at this time.\nafter";
+            var raw = "C:\\Temp\\splashshell-exec-12345-abcdef.cmd was not expected at this time.\nafter";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-preserve-cmd: .cmd path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
@@ -613,7 +613,7 @@ public static class CommandOutputFinalizerTests
 
         // A benign filename mention must not disappear from user output.
         {
-            var raw = "line before\nsome text C:\\tmp\\ripple-exec-1-abc.ps1:7 in middle\nline after";
+            var raw = "line before\nsome text C:\\tmp\\splashshell-exec-1-abc.ps1:7 in middle\nline after";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
             Assert(cleaned == raw,
                 $"tempfile-preserve-middle: path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");

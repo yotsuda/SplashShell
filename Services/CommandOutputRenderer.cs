@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Terminal renderer specialized for AI-facing command output capture.
@@ -845,7 +845,7 @@ internal sealed class CommandOutputRenderer
             // an empty URI after the link text. Capture the URI on open
             // and project it into the grid as `<URI>` cells on close so
             // the destination survives the plain-text MCP response. Any
-            // other OSC (window title, cwd report, ripple's own 633
+            // other OSC (window title, cwd report, splashshell's own 633
             // markers) stays silently dropped — only 8 is promoted.
             var payload = input.Slice(payloadStart, payloadEnd - payloadStart);
             if (payload.Length >= 2 && payload[0] == '8' && payload[1] == ';')

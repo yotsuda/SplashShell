@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Unit tests for <see cref="CommandOutputCapture"/>. The capture replaces

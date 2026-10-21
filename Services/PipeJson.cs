@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// AOT-safe JSON helpers for the pipe protocol. Uses Utf8JsonWriter for writes and

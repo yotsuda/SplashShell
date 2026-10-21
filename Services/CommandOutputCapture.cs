@@ -1,4 +1,4 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Bounded, per-command raw output store used by CommandTracker and
@@ -24,10 +24,10 @@ namespace Ripple.Services;
 /// not need to convert units.
 ///
 /// Scratch storage:
-/// Spill files live under a ripple-private subdirectory
-/// (<c>ripple.capture</c>) that is intentionally distinct from the
+/// Spill files live under a splashshell-private subdirectory
+/// (<c>splashshell.capture</c>) that is intentionally distinct from the
 /// public spill directory <see cref="OutputTruncationHelper"/> uses
-/// for saving oversized finalized results (<c>ripple.output</c>).
+/// for saving oversized finalized results (<c>splashshell.output</c>).
 /// These scratch files are an implementation detail of in-flight
 /// capture and are deleted on <see cref="Complete"/> /
 /// <see cref="Dispose"/>; they must never be surfaced to the AI.
@@ -70,13 +70,13 @@ public sealed class CommandOutputCapture : IDisposable
 
     /// <summary>
     /// Directory name used for worker-private scratch spill files.
-    /// Separate from <c>ripple.output</c> (the public spill directory
+    /// Separate from <c>splashshell.output</c> (the public spill directory
     /// used by the truncation helper) so cleanup routines that walk
     /// one never touch the other.
     /// </summary>
-    public const string ScratchDirectoryName = "ripple.capture";
+    public const string ScratchDirectoryName = "splashshell.capture";
 
-    private const string ScratchFilePrefix = "ripple_capture_";
+    private const string ScratchFilePrefix = "splashshell_capture_";
     private const string ScratchFileSuffix = ".bin";
 
     private readonly object _lock = new();
@@ -607,9 +607,9 @@ public interface IDisposableStream : IDisposable
 }
 
 /// <summary>
-/// Default scratch store: files under <c>%TEMP%\ripple.capture</c>
-/// on Windows or <c>${TMPDIR:-/tmp}/ripple.capture</c> on Unix.
-/// Intentionally distinct from the public <c>ripple.output</c> directory
+/// Default scratch store: files under <c>%TEMP%\splashshell.capture</c>
+/// on Windows or <c>${TMPDIR:-/tmp}/splashshell.capture</c> on Unix.
+/// Intentionally distinct from the public <c>splashshell.output</c> directory
 /// used by <c>OutputTruncationHelper</c> so directory-level cleanup on
 /// either side can never stomp on the other's files.
 /// </summary>

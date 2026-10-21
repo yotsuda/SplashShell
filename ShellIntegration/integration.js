@@ -1,5 +1,5 @@
-﻿// ripple Node.js REPL integration — installs OSC 633 emission into the
-// repl.start() prompt rendering so ripple can track command boundaries
+﻿// splashshell Node.js REPL integration — installs OSC 633 emission into the
+// repl.start() prompt rendering so splashshell can track command boundaries
 // the same way it does for pwsh / bash / python.
 //
 // Node has no `-i script.js` flag (unlike Python's `python -i script.py`),
@@ -17,7 +17,7 @@
 // a clean "> " for readline's width math and emits OSC as a zero-width
 // side channel.
 //
-// The "before" ordering matters for AI-facing output: ripple's
+// The "before" ordering matters for AI-facing output: splashshell's
 // CommandOutputRenderer caps the command-output window at the OSC A
 // position, so OSC A firing AFTER the visible "> " would leak the
 // prompt char into every node command's response (the original cause
@@ -25,8 +25,8 @@
 // land RIGHT BEFORE the prompt — clean output. OSC sequences are
 // zero-width so writing them at any cursor position is safe.
 //
-// Multi-line command bodies arrive via ripple's tempfile delivery as
-// `await _ripple_exec_file("...")`. The helper is async + top-level
+// Multi-line command bodies arrive via splashshell's tempfile delivery as
+// `await _splashshell_exec_file("...")`. The helper is async + top-level
 // await so const/let/class declarations evaluated through the REPL's
 // own server.eval() leak into the REPL context the way they would for
 // directly typed input.
@@ -38,24 +38,24 @@ const ESC = "\x1b";
 const BEL = "\x07";
 const osc = (code) => `${ESC}]633;${code}${BEL}`;
 
-let _rippleFirstPrompt = true;
-let _rippleLastCwd = null;
+let _splashshellFirstPrompt = true;
+let _splashshellLastCwd = null;
 
-function _rippleOscPrefix() {
+function _splashshellOscPrefix() {
     const parts = [];
-    if (!_rippleFirstPrompt) {
+    if (!_splashshellFirstPrompt) {
         // A command (or the integration loader) just finished. Node's
         // REPL doesn't surface a per-expression exit code, so emit D;0
         // unconditionally — same convention Python uses.
         parts.push(osc("D;0"));
     }
-    _rippleFirstPrompt = false;
+    _splashshellFirstPrompt = false;
 
     let cwd;
     try { cwd = process.cwd(); } catch { cwd = null; }
-    if (cwd && cwd !== _rippleLastCwd) {
+    if (cwd && cwd !== _splashshellLastCwd) {
         parts.push(osc("P;Cwd=" + cwd));
-        _rippleLastCwd = cwd;
+        _splashshellLastCwd = cwd;
     }
 
     parts.push(osc("A"));
@@ -71,27 +71,27 @@ const server = repl.start({
     ignoreUndefined: false,
 });
 
-// Fire the very first PromptStart event manually so ripple's worker
+// Fire the very first PromptStart event manually so splashshell's worker
 // observes it and flips _ready. The constructor's first displayPrompt
 // already ran with the plain prompt above (before this line executed),
 // and we can't intercept it without monkey-patching the prototype, so
 // just emit the OSC bytes here. They're zero-width — they don't
 // disturb the cursor that readline just positioned at column 2.
-process.stdout.write(_rippleOscPrefix());
+process.stdout.write(_splashshellOscPrefix());
 
-const _rippleOriginalDisplayPrompt = server.displayPrompt.bind(server);
+const _splashshellOriginalDisplayPrompt = server.displayPrompt.bind(server);
 server.displayPrompt = function (preserveCursor) {
     // Emit OSC bytes BEFORE the visible prompt so OSC A's position
     // caps the command-output window RIGHT BEFORE the "> " — without
     // this, the prompt char leaks into every command's MCP response.
     // OSC is zero-width — the subsequent displayPrompt still positions
     // the cursor correctly.
-    process.stdout.write(_rippleOscPrefix());
-    return _rippleOriginalDisplayPrompt(preserveCursor);
+    process.stdout.write(_splashshellOscPrefix());
+    return _splashshellOriginalDisplayPrompt(preserveCursor);
 };
 
-// Multi-line command delivery. ripple writes the body to a tempfile and
-// sends `await _ripple_exec_file("path")` as a single line. We re-eval
+// Multi-line command delivery. splashshell writes the body to a tempfile and
+// sends `await _splashshell_exec_file("path")` as a single line. We re-eval
 // the body through the REPL's own server.eval, which handles top-level
 // const/let/class scoping the same way directly typed input does. The
 // finally block deletes the tempfile so interrupted commands don't
@@ -101,7 +101,7 @@ server.displayPrompt = function (preserveCursor) {
 // NOT to the Node `global` — they're different objects. REPL user code
 // resolves identifiers against server.context, so a plain `global.foo`
 // assignment from this file would be invisible at the prompt.
-server.context._ripple_exec_file = function (p) {
+server.context._splashshell_exec_file = function (p) {
     return new Promise((resolve, reject) => {
         let body;
         try {

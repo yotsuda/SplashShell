@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Ripple.Tools;
+namespace SplashShell.Tools;
 
 /// <summary>
 /// File metadata captured during detection. Used by FileTools so writes

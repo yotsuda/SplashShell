@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text;
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Unit tests for <see cref="VtLiteState"/>'s streaming Feed() entry,

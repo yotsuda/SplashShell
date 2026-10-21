@@ -1,6 +1,6 @@
-using Ripple.Services;
+using SplashShell.Services;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Tests for the pure helper methods on ConsoleManager — drift detection,

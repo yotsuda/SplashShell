@@ -1,4 +1,4 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Platform-independent PTY session interface.
@@ -33,9 +33,9 @@ public static class PtyFactory
         return UnixPty.Start(commandLine, workingDirectory, cols, rows, merged);
     }
 
-    // Pager-suppression env defaults for every console ripple launches.
+    // Pager-suppression env defaults for every console splashshell launches.
     // External CLIs that probe isatty (git, less, man, kubectl, etc.) start
-    // an interactive pager when stdout is a real TTY — which ripple's
+    // an interactive pager when stdout is a real TTY — which splashshell's
     // ConPTY / forkpty always is. The pager freezes the visible console
     // until someone sends `q`, which produces no human-UX win on a
     // shared AI+human console where output already streams freely. A few

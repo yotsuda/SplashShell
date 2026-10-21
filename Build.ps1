@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    Release-publish ripple (NativeAOT) and deploy to npm/dist.
+    Release-publish splashshell (NativeAOT) and deploy to npm/dist.
 .DESCRIPTION
-    Stops any running ripple.exe, runs `dotnet publish -c Release` (NativeAOT
+    Stops any running splashshell.exe, runs `dotnet publish -c Release` (NativeAOT
     single native exe into ./dist), optionally Authenticode-signs the binary,
     and mirrors the resulting binary to ./npm/dist so the npm package ships
     the fresh build.
@@ -32,14 +32,14 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $ProjectRoot = $PSScriptRoot
-$ProjectFile = Join-Path $ProjectRoot 'ripple.csproj'
+$ProjectFile = Join-Path $ProjectRoot 'splashshell.csproj'
 $DistDir = Join-Path $ProjectRoot 'dist'
 $NpmDistDir = Join-Path $ProjectRoot 'npm\dist'
 
-Write-Host '=== ripple Release Publish ===' -ForegroundColor Cyan
+Write-Host '=== splashshell Release Publish ===' -ForegroundColor Cyan
 
-Write-Host "`n[1/4] Stopping running ripple.exe processes..." -ForegroundColor Yellow
-$processes = @(Get-Process -Name 'ripple' -ErrorAction Ignore)
+Write-Host "`n[1/4] Stopping running splashshell.exe processes..." -ForegroundColor Yellow
+$processes = @(Get-Process -Name 'splashshell' -ErrorAction Ignore)
 if ($processes.Count -gt 0) {
     $processes | Stop-Process -Force
     Start-Sleep -Milliseconds 500
@@ -63,7 +63,7 @@ if (-not (Get-Command vswhere.exe -ErrorAction Ignore) -and
 dotnet publish $ProjectFile -c Release -r win-x64 -o $DistDir
 if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
 
-$src = Join-Path $DistDir 'ripple.exe'
+$src = Join-Path $DistDir 'splashshell.exe'
 if (-not (Test-Path $src)) { throw "Published binary not found: $src" }
 
 if ($Sign) {
@@ -86,7 +86,7 @@ if ($Sign) {
 }
 
 Write-Host "`n[4/4] Deploying to npm/dist..." -ForegroundColor Yellow
-$dst = Join-Path $NpmDistDir 'ripple.exe'
+$dst = Join-Path $NpmDistDir 'splashshell.exe'
 New-Item -ItemType Directory -Force -Path $NpmDistDir | Out-Null
 Copy-Item $src $dst -Force
 $size = [Math]::Round((Get-Item $dst).Length / 1MB, 2)

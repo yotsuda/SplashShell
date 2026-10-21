@@ -1,4 +1,4 @@
-# ripple shell integration for PowerShell (pwsh.exe / powershell.exe)
+# splashshell shell integration for PowerShell (pwsh.exe / powershell.exe)
 # Injects OSC 633 escape sequences for command lifecycle tracking.
 # Uses [char] escapes for compatibility with Windows PowerShell 5.1.
 #
@@ -8,13 +8,13 @@
 #   OSC D;{exitCode} (command finished) → OSC P;Cwd=... → OSC A (prompt ready) →
 #   prompt text rendered → PSReadLine input loop (prediction, etc.)
 #
-# ripple captures just the region between OSC C and OSC D as the command
+# splashshell captures just the region between OSC C and OSC D as the command
 # output. Bytes outside that window (typing animation, AcceptLine finalize,
 # prompt repaint, PSReadLine prediction) are ignored, so no heuristic
 # "strip up to first newline" logic is needed.
 
-if ($global:__RippleInjected) { return }
-$global:__RippleInjected = $true
+if ($global:__SplashShellInjected) { return }
+$global:__SplashShellInjected = $true
 
 $global:__rp_ESC = [char]0x1B
 $global:__rp_BEL = [char]7
@@ -24,7 +24,7 @@ function global:__rp_osc_str([string]$code) {
 }
 
 # Override prompt function — emits OSC D (command finished with exit code),
-# OSC P (cwd), OSC A (prompt ready) so ripple can detect the end of the
+# OSC P (cwd), OSC A (prompt ready) so splashshell can detect the end of the
 # command's output and drain its capture window. OSC C is NOT emitted here;
 # it now lives on PreCommandLookupAction below so the "execution started"
 # marker fires BEFORE the command writes anything to the console.
@@ -36,7 +36,7 @@ $global:__rp_last_history_id = 0
 # $LASTEXITCODE reflects THIS pipeline's native exit or is residue from
 # a prior native invocation. Without this, a pure-PowerShell pipeline
 # (no native exe) would inherit whatever $LASTEXITCODE happened to be
-# left from an earlier `cmd /c "exit 7"` and ripple would report the
+# left from an earlier `cmd /c "exit 7"` and splashshell would report the
 # innocent pipeline as Failed (exit 7) — observed and reproduced.
 $global:__rp_lec_at_cmd_start = $null
 # Multi-line AI pipelines run inside a dot-sourced tempfile wrapped by
@@ -324,7 +324,7 @@ function global:prompt {
 # PreCommandLookupAction fires inside the PowerShell engine right before it
 # resolves a command name to an invocation target — i.e. AFTER PSReadLine
 # AcceptLine has finalized the input line and BEFORE the command produces
-# any output. Emit OSC C here so ripple knows that whatever follows is real
+# any output. Emit OSC C here so splashshell knows that whatever follows is real
 # command output, not PSReadLine rendering. The action fires once per
 # command lookup, including nested lookups inside a pipeline, so a flag set
 # by the Enter key handler ensures we emit exactly once per user command.
@@ -351,13 +351,13 @@ $ExecutionContext.InvokeCommand.PreCommandLookupAction = {
 }
 
 # Emit initial CommandInputStart marker via Write-Host (goes to console screen
-# buffer). ripple uses this to mark the shell as "ready" (first PromptStart
+# buffer). splashshell uses this to mark the shell as "ready" (first PromptStart
 # hasn't fired yet at integration-load time, but the subsequent prompt render
 # will).
 Write-Host -NoNewline (__rp_osc_str "B")
 
 # PSReadLine integrations — best-effort. PSReadLine is normally loaded in
-# interactive pwsh (ripple's launch line also calls Import-Module on it),
+# interactive pwsh (splashshell's launch line also calls Import-Module on it),
 # but a screen-reader fallback or an explicit Remove-Module would leave the
 # cmdlets undefined. Guard with Get-Module so the integration script stops
 # cleanly instead of throwing CommandNotFoundException, which would crash
@@ -366,19 +366,19 @@ Write-Host -NoNewline (__rp_osc_str "B")
 # lines leak into history — both observability concerns, not correctness.
 if (Get-Module PSReadLine) {
     # Disable inline prediction (Predictive IntelliSense) in the worker
-    # pwsh. The worker is an automation shell: ripple writes AI command
+    # pwsh. The worker is an automation shell: splashshell writes AI command
     # payloads into it as if typed, so PSReadLine's predictor renders
     # history-based ghost text (default SGR 38;2;68;68;68) over the line
     # while a long encoded_scriptblock payload streams in. That redraw
     # interleaves with the input echo and the osc_boundaries stripper
     # can't cleanly separate it, so the captured command output gets
     # corrupted — intermittently, depending on the user's history and
-    # timing (ripple#9: flaky pwsh adapter tests on a box with populated
+    # timing (splashshell#9: flaky pwsh adapter tests on a box with populated
     # history; never reproduces with empty history). No human reads the
     # prediction in an AI-driven worker, so this loses nothing here.
     # PredictionSource is the ONLY thing turned off — history recall
     # (Up/Down, Ctrl-R), Tab completion, and syntax highlighting all
-    # keep working — and it touches only ripple's worker shell, never
+    # keep working — and it touches only splashshell's worker shell, never
     # the user's normal pwsh session.
     try { Set-PSReadLineOption -PredictionSource None } catch { }
 
@@ -395,8 +395,8 @@ if (Get-Module PSReadLine) {
         }
     } catch { }
 
-    # Skip the internal `. 'C:\...\.ripple-exec-*.ps1'; Remove-Item ...`
-    # dot-source lines that ripple uses to run multi-line AI commands.
+    # Skip the internal `. 'C:\...\.splashshell-exec-*.ps1'; Remove-Item ...`
+    # dot-source lines that splashshell uses to run multi-line AI commands.
     # Those are an implementation detail — the user pressing Up to recall
     # history wants to see the real previous commands they typed, not the
     # transient tempfile path, and the scrollback already shows the
@@ -405,7 +405,7 @@ if (Get-Module PSReadLine) {
     try {
         Set-PSReadLineOption -AddToHistoryHandler {
             param([string]$line)
-            if ($line -match "\.ripple-exec-.*\.ps1") {
+            if ($line -match "\.splashshell-exec-.*\.ps1") {
                 return [Microsoft.PowerShell.AddToHistoryOption]::SkipAdding
             }
             return [Microsoft.PowerShell.AddToHistoryOption]::MemoryAndFile

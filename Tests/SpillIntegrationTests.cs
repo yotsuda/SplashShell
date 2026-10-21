@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// End-to-end integration tests for the issue #1 spill path. These run a
-/// real <c>ripple --console</c> worker, send <c>execute_command</c>
+/// real <c>splashshell --console</c> worker, send <c>execute_command</c>
 /// requests that produce &gt; 15_000 chars, and assert the truncation
 /// helper's behaviour as observed on the wire. Covers:
 ///   - inline execute_command returns preview + readable spill file,
@@ -29,7 +29,7 @@ public static class SpillIntegrationTests
     private const int SpillThreshold = 15_000;
     private const string HeadSeparator = "--- Preview (first ~1000 chars) ---";
     private const string TailSeparator = "--- Preview (last ~2000 chars) ---";
-    private const string SpillFileNameHint = "ripple_output_";
+    private const string SpillFileNameHint = "splashshell_output_";
     private const string OversizePrefix = "Output too large";
     // Distinctive marker used by the trailing-bytes scenario. Emitted
     // as the very LAST line of a large command so any loss of bytes in
@@ -112,7 +112,7 @@ public static class SpillIntegrationTests
                 Assert(output.Contains(HeadSeparator), "inline-spill: head separator present");
                 Assert(output.Contains(TailSeparator), "inline-spill: tail separator present");
                 Assert(output.Contains(SpillFileNameHint),
-                    "inline-spill: header references spill path with ripple_output_ prefix");
+                    "inline-spill: header references spill path with splashshell_output_ prefix");
 
                 // Inline response must carry a structured spillFilePath
                 // JSON field, matching the cached-path contract. Clients
@@ -387,7 +387,7 @@ public static class SpillIntegrationTests
         }
 
         // 4. Delayed trailing output that belongs to the command result
-        //    is preserved before spill / truncate runs. Ripple's plan
+        //    is preserved before spill / truncate runs. SplashShell's plan
         //    §3 step 2 extends the finalize window past OSC D to
         //    Capture.Length so trailing bytes arriving between OSC D
         //    (primary completion marker) and OSC A (prompt ready) are
@@ -575,7 +575,7 @@ public static class SpillIntegrationTests
             return;
         }
 
-        var pipeName = $"RP.{proxyPid}.{agentId}.{workerPid}";
+        var pipeName = $"SP.{proxyPid}.{agentId}.{workerPid}";
 
         try
         {

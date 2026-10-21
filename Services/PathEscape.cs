@@ -1,7 +1,7 @@
 using System;
-using Ripple.Services.Adapters;
+using SplashShell.Services.Adapters;
 
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Quote context for <see cref="PathEscape.Escape"/>. Declared by an

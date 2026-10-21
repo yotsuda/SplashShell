@@ -1,4 +1,4 @@
-namespace Ripple.Services;
+namespace SplashShell.Services;
 
 /// <summary>
 /// Lightweight record emitted by <see cref="CommandTracker"/> when an

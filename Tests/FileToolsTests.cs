@@ -1,7 +1,7 @@
 using System.Text;
-using Ripple.Tools;
+using SplashShell.Tools;
 
-namespace Ripple.Tests;
+namespace SplashShell.Tests;
 
 /// <summary>
 /// Tests for FileTools encoding detection + newline preservation. Covers the
@@ -26,7 +26,7 @@ public static class FileToolsTests
         // on some arg orderings. Registering twice is a no-op.
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-        var tmpRoot = Path.Combine(Path.GetTempPath(), $"ripple-filetools-tests-{Guid.NewGuid():N}");
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"splashshell-filetools-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmpRoot);
 
         try

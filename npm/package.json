@@ -1,14 +1,14 @@
 {
-  "name": "@ytsuda/ripple",
+  "name": "splashshell",
   "version": "0.14.1",
   "description": "REPL-sharing MCP server — AI and humans co-drive the same visible terminal. 19 embedded adapters: shells (bash, pwsh, zsh, cmd), language REPLs (Python, Node, Deno, Lua, Racket, CCL/ABCL/SBCL Common Lisp, F# Interactive, jshell, Groovy, SQLite3), and debuggers (pdb, perldb, jdb). Session persists across tool calls; secrets typed in the visible window stay out of AI's view.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yotsuda/ripple.git"
+    "url": "git+https://github.com/yotsuda/splashshell.git"
   },
-  "homepage": "https://github.com/yotsuda/ripple",
+  "homepage": "https://github.com/yotsuda/splashshell",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -43,12 +43,12 @@
     "sqlite"
   ],
   "bin": {
-    "ripple": "bin/cli.mjs"
+    "splashshell": "bin/cli.mjs"
   },
   "optionalDependencies": {
-    "@ytsuda/ripple-win32-x64": "0.14.1",
-    "@ytsuda/ripple-linux-x64": "0.14.1",
-    "@ytsuda/ripple-darwin-arm64": "0.14.1"
+    "@ytsuda/splashshell-win32-x64": "0.14.1",
+    "@ytsuda/splashshell-linux-x64": "0.14.1",
+    "@ytsuda/splashshell-darwin-arm64": "0.14.1"
   },
   "files": [
     "bin/",

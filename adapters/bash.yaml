@@ -84,7 +84,7 @@ input:
   # .bashrc). Ctrl-A = beginning-of-line, Ctrl-K = kill-line — both
   # are no-ops on an empty buffer, so sending "\x01\x0b" before each
   # AI command is safe and wipes any keystrokes the user typed into
-  # ripple's window while it was (briefly) focused. vi-mode users
+  # splashshell's window while it was (briefly) focused. vi-mode users
   # will experience the bytes as mode-change keystrokes, which is
   # harmless but unsubtle — documented caveat.
   clear_line: "\u0001\u000b"

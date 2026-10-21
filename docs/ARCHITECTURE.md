@@ -1,18 +1,18 @@
 # Architecture
 
-How ripple is put together, for anyone reading the code for the first
+How splashshell is put together, for anyone reading the code for the first
 time. Durable reference — not a changelog. For what's in-flight or
 box-local, see `scratch/HANDOFF.md`; for the normative schema
 contract, see `adapters/SCHEMA.md`.
 
 ## How it works (6 bullets)
 
-1. **Proxy / worker split.** `ripple.exe` in MCP mode is the proxy
+1. **Proxy / worker split.** `splashshell.exe` in MCP mode is the proxy
    that serves AI tool calls. When the AI asks to open a shell, the
-   proxy launches `ripple.exe --console <shell>` in a new window —
+   proxy launches `splashshell.exe --console <shell>` in a new window —
    that's the worker, which owns the ConPTY pseudoconsole (Windows) or
    forkpty master (Unix) and PTY I/O. Proxy and worker talk over a
-   Named Pipe (`RP.{proxyPid}.{agent}.{consolePid}`) using framed JSON
+   Named Pipe (`SP.{proxyPid}.{agent}.{consolePid}`) using framed JSON
    RPC.
 
 2. **Adapter-driven launch.** `ConsoleWorker.BuildCommandLine` reads
@@ -54,23 +54,23 @@ contract, see `adapters/SCHEMA.md`.
    for all three cases.
 
 4. **External adapters override embedded ones.** At startup,
-   `AdapterRegistry.LoadDefault()` merges `Ripple.adapters.*.yaml`
+   `AdapterRegistry.LoadDefault()` merges `SplashShell.adapters.*.yaml`
    (embedded resources, baked into the binary at build time) with
-   any `*.yaml` dropped into `~/.ripple/adapters/`. External adapters
+   any `*.yaml` dropped into `~/.splashshell/adapters/`. External adapters
    override embedded ones of the same name, with the override logged
-   in the startup report visible in `ripple --list-adapters`. The
+   in the startup report visible in `splashshell --list-adapters`. The
    external path resolves `script_resource` relative to the YAML's
    directory first, then falls back to the embedded
    `ShellIntegration/*` resources.
 
-5. **Test contract gate.** `ripple --adapter-tests` runs every loaded
+5. **Test contract gate.** `splashshell --adapter-tests` runs every loaded
    adapter's `tests:` block via `AdapterDeclaredTestsRunner`. Missing
    interpreters (no zsh on this box, no PG server for psql) are
    soft-skipped so CI stays green on partial toolchains. An adapter's
    `probe` runs as a synthetic first test — a broken adapter fails
    fast instead of flooding the output with downstream failures. The
    same probe loop is reachable standalone via
-   `ripple --probe-adapters`. `ripple --test --e2e` also runs the
+   `splashshell --probe-adapters`. `splashshell --test --e2e` also runs the
    pre-existing pipe-protocol E2E suite + multi-shell cross-
    verification, but two known flakes in `ConsoleWorkerTests.Run`
    (Ctrl+C standby, obsolete PTY alive) block it from reaching the
@@ -80,7 +80,7 @@ contract, see `adapters/SCHEMA.md`.
 6. **Cache / drain salvage layer.** The MCP client can silently drop
    an in-flight response (user hits ESC; a new tool call lands while
    the previous one is still running; the protocol's own 3-minute
-   ceiling). ripple can't detect client-side cancel directly, so
+   ceiling). splashshell can't detect client-side cancel directly, so
    instead it flips the in-flight command to **cache-on-complete
    mode** whenever any of those signals fire: the 170 s preemptive
    timer in `CommandTracker.RegisterCommand` (hard-capped under the
@@ -136,7 +136,7 @@ contract, see `adapters/SCHEMA.md`.
 | Area | Files |
 |---|---|
 | Schema types in C# | `Services/Adapters/AdapterModel.cs`, `AdapterStaticContext.cs` (AOT-safe YamlDotNet) |
-| Loader & registry | `Services/Adapters/AdapterLoader.cs`, `AdapterRegistry.cs` (embedded + `~/.ripple/adapters/` merge with override semantics) |
+| Loader & registry | `Services/Adapters/AdapterLoader.cs`, `AdapterRegistry.cs` (embedded + `~/.splashshell/adapters/` merge with override semantics) |
 | Worker launch / exec | `Services/ConsoleWorker.cs` — `BuildCommandLine` and `RunAsync`'s ready phase are the adapter-driven hotspots |
 | Proxy (MCP-facing) | `Services/ConsoleManager.cs` — `AgentSessionState` + `PlanExecutionAsync` own the routing state machine |
 | ConPTY + env merge | `Services/ConPty.cs` — unified env block builder applies `adapter.process.env` to both inherit-env and clean-env paths |
@@ -155,7 +155,7 @@ contract, see `adapters/SCHEMA.md`.
 
 **Groovy pattern** (invoked by `groovy.yaml` and `abcl.yaml`). Any
 JVM-hosted REPL is launched as `java.exe -jar
-%LOCALAPPDATA%\ripple-deps\<lang>\payload.jar ...`, keeping the only
+%LOCALAPPDATA%\splashshell-deps\<lang>\payload.jar ...`, keeping the only
 spawned executable inside a whitelisted `C:\Program Files\**` path
 while the jar payload loads as regular classfiles from user-dir.
 Future JVM REPLs (Clojure, Kotlin REPL, JRuby, Jython, Scala) pick

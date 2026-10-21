@@ -2,13 +2,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
-using Ripple.Services;
-using Ripple.Services.Adapters;
-using Ripple.Tools;
+using SplashShell.Services;
+using SplashShell.Services.Adapters;
+using SplashShell.Tools;
 using System.Reflection;
 using System.Text;
 
-namespace Ripple;
+namespace SplashShell;
 
 public class Program
 {
@@ -22,7 +22,7 @@ public class Program
         {
             var asm = Assembly.GetExecutingAssembly();
             var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
-            Console.WriteLine($"ripple {info?.InformationalVersion ?? "unknown"}");
+            Console.WriteLine($"splashshell {info?.InformationalVersion ?? "unknown"}");
             return;
         }
         if (args.Contains("--help") || args.Contains("-h"))
@@ -55,11 +55,11 @@ public class Program
         // Split the report:
         //   - User-actionable issues (parse errors / collisions that
         //     involve an EXTERNAL YAML the user dropped in
-        //     ~/.ripple/adapters) still print as WARNING, because the
+        //     ~/.splashshell/adapters) still print as WARNING, because the
         //     user is the only one who can fix them and silently
         //     swallowing the failure leaves them confused about why
         //     their override isn't working.
-        //   - Embedded-only failures (ripple bugs the user cannot fix)
+        //   - Embedded-only failures (splashshell bugs the user cannot fix)
         //     and routine info (the "N loaded (...)" roll-up,
         //     overrides) stay off the wire. AI consumers that need the
         //     full picture call the list_adapters MCP tool, whose
@@ -85,12 +85,15 @@ public class Program
         if (!isSilentMode)
         {
             var level = adapterReport.HasErrors ? "WARNING" : "info";
-            Console.Error.WriteLine($"[ripple adapters {level}] {adapterReport.Summary()}");
+            Console.Error.WriteLine($"[splashshell adapters {level}] {adapterReport.Summary()}");
         }
         else if (adapterReport.HasUserActionableIssues)
         {
-            Console.Error.WriteLine($"[ripple adapters WARNING] {adapterReport.UserActionableSummary()}");
+            Console.Error.WriteLine($"[splashshell adapters WARNING] {adapterReport.UserActionableSummary()}");
         }
+        // User-actionable in every mode, like external parse errors above.
+        if (AdapterRegistry.LegacyDirectoryNotice is { } legacyNotice)
+            Console.Error.WriteLine($"[splashshell adapters WARNING] {legacyNotice}");
 
         // --console mode: run as ConPTY console worker process
         if (args.Contains("--console"))
@@ -102,7 +105,7 @@ public class Program
 
         // --list-adapters: print what the registry loaded and exit.
         // Useful for debugging missing/stale external adapters under
-        // ~/.ripple/adapters and for verifying an adapter override is
+        // ~/.splashshell/adapters and for verifying an adapter override is
         // actually taking effect.
         if (args.Contains("--list-adapters"))
         {
@@ -197,12 +200,12 @@ public class Program
         // No args → MCP stdio server. Any other arg combination that
         // reaches here is unrecognized; silently entering MCP server
         // mode would block on stdin waiting for JSON-RPC and look like
-        // a hang to the human typing `ripple --some-typo`. Reject up
+        // a hang to the human typing `splashshell --some-typo`. Reject up
         // front with a clear message + non-zero exit so a typo or an
         // unknown flag fails fast instead of freezing the terminal.
         if (args.Length > 0)
         {
-            Console.Error.WriteLine($"ripple: unrecognized argument(s): {string.Join(" ", args)}");
+            Console.Error.WriteLine($"splashshell: unrecognized argument(s): {string.Join(" ", args)}");
             PrintUsage(Console.Error);
             Environment.Exit(2);
             return;
@@ -241,7 +244,7 @@ public class Program
 
     private static void PrintUsage(TextWriter writer)
     {
-        writer.WriteLine("Usage: ripple [option]");
+        writer.WriteLine("Usage: splashshell [option]");
         writer.WriteLine();
         writer.WriteLine("Modes (mutually exclusive):");
         writer.WriteLine("  (no args)            run as MCP stdio server (default)");
@@ -258,10 +261,10 @@ public class Program
     }
 
     private static void PrintAdapterList(
-        Ripple.Services.Adapters.AdapterRegistry registry,
-        Ripple.Services.Adapters.AdapterRegistry.LoadReport report)
+        SplashShell.Services.Adapters.AdapterRegistry registry,
+        SplashShell.Services.Adapters.AdapterRegistry.LoadReport report)
     {
-        Console.WriteLine($"ripple — {registry.Count} adapter(s) loaded");
+        Console.WriteLine($"splashshell — {registry.Count} adapter(s) loaded");
         Console.WriteLine();
 
         foreach (var adapter in registry.All.OrderBy(a => a.Name, StringComparer.Ordinal))
@@ -309,8 +312,8 @@ public class Program
             Console.WriteLine();
         }
 
-        Console.WriteLine($"External adapter directory: {Ripple.Services.Adapters.AdapterRegistry.DefaultExternalDirectory}");
-        Console.WriteLine(Directory.Exists(Ripple.Services.Adapters.AdapterRegistry.DefaultExternalDirectory)
+        Console.WriteLine($"External adapter directory: {SplashShell.Services.Adapters.AdapterRegistry.DefaultExternalDirectory}");
+        Console.WriteLine(Directory.Exists(SplashShell.Services.Adapters.AdapterRegistry.DefaultExternalDirectory)
             ? "  (exists — YAMLs here override embedded adapters of the same name)"
             : "  (not present — drop YAMLs here to override embedded adapters)");
     }
