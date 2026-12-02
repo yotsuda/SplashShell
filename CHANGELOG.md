@@ -11,6 +11,10 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **Renamed ripple → splashshell everywhere.** Namespaces (`SplashShell.*`), binary and csproj, `--help` / log prefixes, temp directories (`%TEMP%\splashshell.output`, `splashshell.capture`), tempfile prefixes (`.splashshell-exec-*`, `.splashshell-integration-*`), named-pipe prefix (`RP.` → `SP.`), and integration-script identifiers. Old and new builds no longer see each other's consoles.
 - **External adapter directory moved to `~/.splashshell/adapters`.** `~/.ripple/adapters` is not loaded; move any custom adapters there to the new directory.
 
+### Added
+
+- **Babashka adapter (`bb`).** Clojure scripting REPL; prompt follows the current namespace, and unbalanced forms are rejected before they reach the REPL. ([#10](https://github.com/yotsuda/splashshell/pull/10), thanks @luchezarno)
+
 ### Fixed
 
 - **Multi-line commands in python / node / racket / ccl / abcl.** The v0.8.0 rename left the tempfile helpers in those integration scripts under their old `splash` names while the adapters invoked `_ripple_exec_file` / `ripple-exec-file`, so every multi-line command failed (e.g. node: `ReferenceError: _ripple_exec_file is not defined`).

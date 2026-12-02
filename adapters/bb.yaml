@@ -37,13 +37,12 @@ init:
   delivery: none
 
 prompt:
-  # Babashka's default prompt is `user=> `.
-  # Continuation is usually indicated by the same prompt or a similar one depending on context,
-  # but for standard REPL behavior, we look for the primary prompt.
+  # Babashka's prompt is `<namespace>=> `: `user=> ` at start, `foo=> `
+  # after `(ns foo)`. There is no continuation prompt to escape from —
+  # the balanced_parens gate below keeps an unbalanced form from ever
+  # reaching the REPL, so it can't sit waiting for a closing paren.
   strategy: regex
-  primary: "^user=> $"
-  continuation: "^  #_=>$"
-  continuation_escape: "@\r"
+  primary: '^[^\s=]+=> $'
 
 output:
   post_prompt_settle_ms: 50
@@ -54,7 +53,19 @@ output:
 
 input:
   line_ending: "\r"
-  multiline_detect: none
+  # Pre-send gate: an unbalanced form is rejected with a diagnostic
+  # instead of leaving the REPL waiting for the closing paren. Clojure
+  # spells character literals `\(` and discards the next form with `#_`.
+  multiline_detect: balanced_parens
+  balanced_parens:
+    open: ['(', '[', '{']
+    close: [')', ']', '}']
+    string_delims: ['"']
+    escape: '\'
+    line_comment: ';'
+    char_literal_prefix: '\'
+    datum_comment_prefix: '#_'
+  # The REPL reads a multi-line form as it arrives.
   multiline_delivery: direct
   chunk_delay_ms: 0
 
@@ -74,7 +85,7 @@ capabilities:
   interrupt: true
   meta_commands: false
   async_output: false
-  exit_code: "reliable"
+  exit_code: "unreliable"
   cwd_tracking: false
   cwd_format: "none"
   job_control: false
@@ -91,15 +102,29 @@ tests:
     expect: "^42$"
 
   - name: "string manipulation"
-    eval: '(clojure.string/upper-case "ripple")'
-    expect: '^"RIPPLE"$'
+    eval: '(clojure.string/upper-case "splash")'
+    expect: '^"SPLASH"$'
 
   - name: "state: global variable persists"
     setup_sequence:
-      - eval: "(def ripple_test 100)"
-    eval: "(+ ripple_test 1)"
+      - eval: "(def splash-test 100)"
+    eval: "(+ splash-test 1)"
     expect: "^101$"
 
   - name: "list construction"
     eval: "(count [1 2 3 4 5])"
     expect: "^5$"
+
+  - name: "multi-line form"
+    eval: "(defn twice [x]\n  (* x 2))\n(twice 21)"
+    expect: "42$"
+
+  - name: "character literal paren does not unbalance the form"
+    eval: '(str \( "x" \))'
+    expect: '^"\(x\)"$'
+
+  - name: "prompt follows a namespace change"
+    setup_sequence:
+      - eval: "(ns splash.test)"
+    eval: "(+ 1 2)"
+    expect: "^3$"

@@ -61,6 +61,7 @@
     <EmbeddedResource Include="adapters\sqlite3.yaml" />
     <EmbeddedResource Include="adapters\lua.yaml" />
     <EmbeddedResource Include="adapters\deno.yaml" />
+    <EmbeddedResource Include="adapters\bb.yaml" />
   </ItemGroup>
 
 </Project>
