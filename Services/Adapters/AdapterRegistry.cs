@@ -56,42 +56,6 @@ public sealed class AdapterRegistry
             "adapters");
 
     /// <summary>
-    /// External adapter directory used while the project was named ripple
-    /// (v0.8.0–v0.14.1). Never loaded — its presence only drives
-    /// <see cref="LegacyDirectoryNotice"/> so users who dropped YAMLs there
-    /// find out why their overrides stopped applying.
-    /// </summary>
-    public static string LegacyExternalDirectory =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".ripple",
-            "adapters");
-
-    /// <summary>
-    /// Move-your-files notice, or null when there is nothing to move: the
-    /// legacy directory holds no YAMLs, or the user already created the
-    /// new directory (we take that as having migrated).
-    /// </summary>
-    public static string? LegacyDirectoryNotice
-    {
-        get
-        {
-            try
-            {
-                if (Directory.Exists(DefaultExternalDirectory)) return null;
-                if (!Directory.Exists(LegacyExternalDirectory)) return null;
-                if (!Directory.EnumerateFiles(LegacyExternalDirectory, "*.yaml").Any()) return null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-            return $"Custom adapters in {LegacyExternalDirectory} are no longer loaded "
-                + $"(ripple was renamed to splashshell). Move them to {DefaultExternalDirectory}.";
-        }
-    }
-
-    /// <summary>
     /// Load all adapters shipped with the splashshell binary. Parse errors for
     /// individual adapters are surfaced via the returned LoadReport, not
     /// thrown.

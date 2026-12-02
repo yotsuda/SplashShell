@@ -99,9 +99,6 @@ public class AdapterTools
                 foreach (var o in report.Overrides) w.WriteStringValue(o);
             w.WriteEndArray();
 
-            if (AdapterRegistry.LegacyDirectoryNotice is { } legacyNotice)
-                w.WriteString("legacy_directory", legacyNotice);
-
             w.WriteEndObject();
 
             w.WriteEndObject();

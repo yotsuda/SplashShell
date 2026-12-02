@@ -91,9 +91,6 @@ public class Program
         {
             Console.Error.WriteLine($"[splashshell adapters WARNING] {adapterReport.UserActionableSummary()}");
         }
-        // User-actionable in every mode, like external parse errors above.
-        if (AdapterRegistry.LegacyDirectoryNotice is { } legacyNotice)
-            Console.Error.WriteLine($"[splashshell adapters WARNING] {legacyNotice}");
 
         // --console mode: run as ConPTY console worker process
         if (args.Contains("--console"))

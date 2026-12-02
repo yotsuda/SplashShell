@@ -9,7 +9,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Changed
 
 - **Renamed ripple → splashshell everywhere.** Namespaces (`SplashShell.*`), binary and csproj, `--help` / log prefixes, temp directories (`%TEMP%\splashshell.output`, `splashshell.capture`), tempfile prefixes (`.splashshell-exec-*`, `.splashshell-integration-*`), named-pipe prefix (`RP.` → `SP.`), and integration-script identifiers. Old and new builds no longer see each other's consoles.
-- **External adapter directory moved to `~/.splashshell/adapters`.** `~/.ripple/adapters` is not loaded; if it still holds YAMLs and the new directory doesn't exist, startup prints a WARNING and `list_shells` reports it under `load_issues.legacy_directory`.
+- **External adapter directory moved to `~/.splashshell/adapters`.** `~/.ripple/adapters` is not loaded; move any custom adapters there to the new directory.
 
 ### Fixed
 
