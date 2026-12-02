@@ -101,8 +101,12 @@ internal static class CommandOutputFinalizer
         var renderer = new CommandOutputRenderer(vtBaseline);
         renderer.Feed(raw.AsSpan());
         var rendered = renderer.Render();
-        // Generated-script paths can be ordinary output or part of a useful
-        // diagnostic. Preserve those lines instead of guessing their origin.
+        // Multi-line AI commands run from a generated script, so shells name
+        // that script in their diagnostics (`bash: /tmp/splashshell-exec-…sh:
+        // line 3: …`, pwsh ConciseView `Get-Item: C:\…\.splashshell-exec-…ps1:5`).
+        // Replace only the path: the rest of the line is often the only
+        // error message, and data that carries the path stays intact.
+        rendered = ReplaceTempfilePaths(rendered);
         // Strip leading SGR resets — they're no-ops at the MCP boundary
         // (the consumer hasn't applied any SGR before this output, so
         // resetting to default state changes nothing). Common source:
@@ -125,6 +129,22 @@ internal static class CommandOutputFinalizer
             rendered += "\x1b[0m";
         return rendered;
     }
+
+    internal const string TempfilePlaceholder = "<command>";
+
+    // A path ending in a generated script name. The temp directory comes
+    // first as a literal so a space in it (C:\Users\John Smith\…) stays
+    // inside the match; the generic branch covers the forms other shells
+    // print (/tmp/…, /mnt/c/…, /c/Users/…, 8.3 names, JSON-escaped `\\`).
+    private static readonly Regex TempfilePath = new(
+        "(?:" + Regex.Escape(Path.GetTempPath())
+            + @"|(?:[A-Za-z]:[\\/]|/)[^\s:""'<>|]*?)\.?splashshell-exec-\d+-[0-9a-fA-F]+\.(?:ps1|cmd|sh)",
+        RegexOptions.Compiled);
+
+    internal static string ReplaceTempfilePaths(string text)
+        => text.Contains("splashshell-exec-", StringComparison.Ordinal)
+            ? TempfilePath.Replace(text, TempfilePlaceholder)
+            : text;
 
     // SGR reset variants: `\e[m` (omitted parameter), `\e[0m`,
     // `\e[0;0m`, `\e[00m`, `\e[0;0;0m` — anything whose parameters

@@ -14,6 +14,8 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Fixed
 
 - **Multi-line commands in python / node / racket / ccl / abcl.** The v0.8.0 rename left the tempfile helpers in those integration scripts under their old `splash` names while the adapters invoked `_ripple_exec_file` / `ripple-exec-file`, so every multi-line command failed (e.g. node: `ReferenceError: _ripple_exec_file is not defined`).
+- **Console selectors only reach the calling agent's consoles.** `peek_console` and `send_input` resolved a console by PID or name across every agent, so one sub-agent could read or type into another's console. Each console now records the agent that started or claimed it. This is cooperative isolation, not authentication: `agent_id` is still not bound to the MCP connection. ([#18](https://github.com/yotsuda/splashshell/pull/18), thanks @magicprinc)
+- **Error lines that name the generated script are kept.** Multi-line commands run from a generated script, and the whole line naming it was dropped — for bash and cmd that line is the only error message (`bash: …: line 3: nope: command not found`), and data that merely contained such a path vanished too. Now only the path is replaced with `<command>`. ([#12](https://github.com/yotsuda/splashshell/pull/12), thanks @TheBearBoB)
 
 ## [0.14.1] - 2026-05-26
 

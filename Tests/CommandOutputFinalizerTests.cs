@@ -550,76 +550,63 @@ public static class CommandOutputFinalizerTests
                 $"osc8-mix: OSC 0 and OSC 7 stay dropped, only OSC 8 projected — got '{cleaned}'");
         }
 
-        // Tempfile-shaped paths are command data, not proof that a line is
-        // implementation noise. Preserve JSON and surrounding text verbatim.
+        // ---- Generated script paths in output ----
+        // Multi-line AI commands run from a generated script, so shells name
+        // it in diagnostics. Only the path becomes the placeholder: the rest
+        // of the line (often the only error message) and data around it stay.
+        void AssertTempfile(string label, string raw, string expected)
         {
-            const string raw = """{"Marker":"probe","Path":"C:\\Temp\\.splashshell-exec-123-abcdef.ps1","Value":22}""";
             var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-content-json: JSON containing a generated-script path is preserved — got '{cleaned}'");
+            Assert(cleaned == expected,
+                $"tempfile-{label}: expected '{expected.Replace("\n", "\\n")}' — got '{cleaned.Replace("\n", "\\n")}'");
         }
-        {
-            const string raw = "before\nsome text C:\\Temp\\.splashshell-exec-123-abcdef.ps1 is data\nafter";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-content-windows: Windows path and surrounding lines are preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
-        {
-            const string raw = "before\nsome text /tmp/.splashshell-exec-123-abcdef.sh is data\nafter";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-content-posix: POSIX path and surrounding lines are preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
+        const string P = CommandOutputFinalizer.TempfilePlaceholder;
 
-        // ---- Generated script paths are part of command output ----
-        // Preserve filename-bearing diagnostics as well as ordinary data.
-        // Bash and cmd may put their only error message on the matching line.
+        AssertTempfile("json",
+            """{"Marker":"probe","Path":"C:\\Temp\\.splashshell-exec-123-abcdef.ps1","Value":22}""",
+            $$"""{"Marker":"probe","Path":"{{P}}","Value":22}""");
+        AssertTempfile("windows-data",
+            "before\nsome text C:\\Temp\\.splashshell-exec-123-abcdef.ps1 is data\nafter",
+            $"before\nsome text {P} is data\nafter");
+        AssertTempfile("posix-data",
+            "before\nsome text /tmp/.splashshell-exec-123-abcdef.sh is data\nafter",
+            $"before\nsome text {P} is data\nafter");
 
-        // PowerShell ConciseView with Windows-native tempfile path.
-        {
-            var raw = "Get-Item: C:\\Users\\u\\AppData\\Local\\Temp\\.splashshell-exec-12345-abcdef0123.ps1:5\n"
-                   + "Line |\n"
-                   + "   5 | Get-Item C:\\nope\n"
-                   + "     | ~~~~~~~~~~~~~~~~\n"
-                   + "     | Cannot find path 'C:\\nope' because it does not exist.";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-preserve-pwsh: path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
-            Assert(cleaned.Contains("Cannot find path"),
-                $"tempfile-preserve-pwsh: error message preserved — got '{cleaned.Replace("\n", "\\n")}'");
-            Assert(cleaned.Contains("Line |") && cleaned.Contains("   5 |"),
-                $"tempfile-preserve-pwsh: Line block preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
+        // PowerShell ConciseView: the line number still points into the
+        // command body, and the Line block carries the diagnostic.
+        AssertTempfile("pwsh",
+            "Get-Item: C:\\Users\\u\\AppData\\Local\\Temp\\.splashshell-exec-12345-abcdef0123.ps1:5\n"
+                + "Line |\n"
+                + "   5 | Get-Item C:\\nope\n"
+                + "     | ~~~~~~~~~~~~~~~~\n"
+                + "     | Cannot find path 'C:\\nope' because it does not exist.",
+            $"Get-Item: {P}:5\n"
+                + "Line |\n"
+                + "   5 | Get-Item C:\\nope\n"
+                + "     | ~~~~~~~~~~~~~~~~\n"
+                + "     | Cannot find path 'C:\\nope' because it does not exist.");
 
-        // bash (WSL) — POSIX path + .sh extension.
-        {
-            var raw = "bash: /tmp/splashshell-exec-12345-abcdef0123.sh: line 3: nope: command not found\nreal tail line";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-preserve-bash: path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
-            Assert(cleaned.Contains("real tail line"),
-                $"tempfile-preserve-bash: other content preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
+        // The real temp directory, which may contain spaces.
+        AssertTempfile("temp-dir",
+            $"Get-Item: {Path.GetTempPath()}.splashshell-exec-1-ab.ps1:5",
+            $"Get-Item: {P}:5");
+
+        // bash (WSL) — the message after the path is the only error text.
+        AssertTempfile("bash",
+            "bash: /tmp/splashshell-exec-12345-abcdef0123.sh: line 3: nope: command not found\nreal tail line",
+            $"bash: {P}: line 3: nope: command not found\nreal tail line");
+        AssertTempfile("bash-mnt",
+            "bash: /mnt/c/Users/u/AppData/Local/Temp/splashshell-exec-12345-abcdef0123.sh: line 1: x: command not found",
+            $"bash: {P}: line 1: x: command not found");
 
         // cmd.exe — .cmd extension + Windows-native path.
-        {
-            var raw = "C:\\Temp\\splashshell-exec-12345-abcdef.cmd was not expected at this time.\nafter";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-preserve-cmd: .cmd path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
-            Assert(cleaned.Contains("after"),
-                $"tempfile-preserve-cmd: subsequent line preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
+        AssertTempfile("cmd",
+            "C:\\Temp\\splashshell-exec-12345-abcdef.cmd was not expected at this time.\nafter",
+            $"{P} was not expected at this time.\nafter");
 
-        // A benign filename mention must not disappear from user output.
-        {
-            var raw = "line before\nsome text C:\\tmp\\splashshell-exec-1-abc.ps1:7 in middle\nline after";
-            var cleaned = CommandOutputFinalizer.CleanString(raw);
-            Assert(cleaned == raw,
-                $"tempfile-preserve-middle: path and complete line preserved — got '{cleaned.Replace("\n", "\\n")}'");
-            Assert(cleaned.Contains("line before") && cleaned.Contains("line after"),
-                $"tempfile-preserve-middle: surrounding lines preserved — got '{cleaned.Replace("\n", "\\n")}'");
-        }
+        AssertTempfile("middle",
+            "line before\nsome text C:\\tmp\\splashshell-exec-1-abc.ps1:7 in middle\nline after",
+            $"line before\nsome text {P}:7 in middle\nline after");
 
         // Other script paths are preserved as well.
         {
