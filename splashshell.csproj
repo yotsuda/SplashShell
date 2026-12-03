@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>splashshell</AssemblyName>
     <RootNamespace>SplashShell</RootNamespace>
-    <Version>0.14.1</Version>
+    <Version>0.15.0</Version>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <StripSymbols>true</StripSymbols>

@@ -1,6 +1,6 @@
 {
   "name": "@ytsuda/splashshell-darwin-arm64",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "macOS Apple Silicon (arm64) binary for splashshell.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",

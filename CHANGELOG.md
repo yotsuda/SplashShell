@@ -2,7 +2,7 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.15.0] - 2026-12-03
 
 **Back to the original name: splashshell.** "ripple" was too generic to find and didn't say it is a shell tool. The npm package is `splashshell` again (platform binaries: `@ytsuda/splashshell-{win32-x64,linux-x64,darwin-arm64}`), the binary is `splashshell(.exe)`, and the README registers the MCP server as `splash`. `@ytsuda/ripple` will be deprecated in favour of it.
 

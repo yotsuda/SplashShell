@@ -1,6 +1,6 @@
 {
   "name": "splashshell",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "REPL-sharing MCP server — AI and humans co-drive the same visible terminal. 19 embedded adapters: shells (bash, pwsh, zsh, cmd), language REPLs (Python, Node, Deno, Lua, Racket, CCL/ABCL/SBCL Common Lisp, F# Interactive, jshell, Groovy, SQLite3), and debuggers (pdb, perldb, jdb). Session persists across tool calls; secrets typed in the visible window stay out of AI's view.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",
@@ -46,9 +46,9 @@
     "splashshell": "bin/cli.mjs"
   },
   "optionalDependencies": {
-    "@ytsuda/splashshell-win32-x64": "0.14.1",
-    "@ytsuda/splashshell-linux-x64": "0.14.1",
-    "@ytsuda/splashshell-darwin-arm64": "0.14.1"
+    "@ytsuda/splashshell-win32-x64": "0.15.0",
+    "@ytsuda/splashshell-linux-x64": "0.15.0",
+    "@ytsuda/splashshell-darwin-arm64": "0.15.0"
   },
   "files": [
     "bin/",
