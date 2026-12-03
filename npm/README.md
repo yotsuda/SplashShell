@@ -108,7 +108,7 @@ Status lines include console name, shell family, exit code, duration, and cwd:
 - **Sub-agent isolation**: parallel AI agents get their own consoles, no cross-contamination
 - **Multi-line PowerShell**: heredocs, `foreach`, `try`/`catch`, nested scriptblocks all work via tempfile dot-sourcing
 
-> **Architecture diagram, full routing matrix, and source**: see [yotsuda/splashshell](https://github.com/yotsuda/splashshell#readme).
+> **Architecture diagram, full routing matrix, and source**: see [yotsuda/SplashShell](https://github.com/yotsuda/SplashShell#readme).
 
 ## Platform support
 
@@ -125,4 +125,4 @@ Back to `splashshell` at v0.15.0. First shipped as `splashshell` for v0.1.0–v0
 
 ## License
 
-MIT. Full release notes and source at [yotsuda/splashshell](https://github.com/yotsuda/splashshell).
+MIT. Full release notes and source at [yotsuda/SplashShell](https://github.com/yotsuda/SplashShell).

@@ -34,7 +34,7 @@ if (!entry) {
   const supported = Object.keys(PLATFORM_PACKAGES).join(", ");
   console.error(
     `splashshell: unsupported platform ${key}. Supported: ${supported}.\n` +
-      `If you need another platform, please open an issue at https://github.com/yotsuda/splashshell/issues`
+      `If you need another platform, please open an issue at https://github.com/yotsuda/SplashShell/issues`
   );
   process.exit(1);
 }

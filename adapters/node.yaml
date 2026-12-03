@@ -9,7 +9,7 @@ description: >
   the prompt string at each command boundary. Multi-line commands are
   delivered via the same tempfile path Python uses, with a server.eval
   helper that handles const/let/class scoping correctly.
-homepage: https://github.com/yotsuda/splashshell
+homepage: https://github.com/yotsuda/SplashShell
 license: MIT
 family: repl
 aliases:

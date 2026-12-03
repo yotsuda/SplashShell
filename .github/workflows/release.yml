@@ -131,7 +131,7 @@ jobs:
             --file-digest sha256 `
             --timestamp-rfc3161 'http://timestamp.digicert.com' `
             --description 'splashshell - declarative shell adapter framework' `
-            --description-url 'https://github.com/yotsuda/splashshell' `
+            --description-url 'https://github.com/yotsuda/SplashShell' `
             win32-x64/splashshell.exe
           # Sanity check that the signature embedded a cert matching the
           # known thumbprint. Runner trust chain may report UnknownError

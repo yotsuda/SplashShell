@@ -8,7 +8,7 @@ description: >
   boundaries it does for pwsh / bash / python / node. The first live Lisp-
   family adapter — exercises schema §18 Q1 (balanced_parens expressiveness
   vs reader macros) with evidence instead of theory.
-homepage: https://github.com/yotsuda/splashshell
+homepage: https://github.com/yotsuda/SplashShell
 license: MIT
 family: repl
 aliases:

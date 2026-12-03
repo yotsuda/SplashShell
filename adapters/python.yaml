@@ -7,7 +7,7 @@ description: >
   re-evaluated by Python on every prompt render, which gives splashshell the
   same command-boundary observability it has for pwsh/bash/zsh without
   needing the regex-based escape hatch.
-homepage: https://github.com/yotsuda/splashshell
+homepage: https://github.com/yotsuda/SplashShell
 license: MIT
 family: repl
 aliases:

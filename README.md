@@ -182,8 +182,8 @@ graph TB
 ## Build from source
 
 ```bash
-git clone https://github.com/yotsuda/splashshell.git
-cd splashshell
+git clone https://github.com/yotsuda/SplashShell.git
+cd SplashShell
 dotnet publish -c Release -r win-x64 -o ./dist
 ```
 
@@ -220,7 +220,7 @@ against the real interpreter.
 
 ## Migration
 
-Back to `splashshell` at v0.15.0. The project first shipped as `splashshell` on npm for v0.1.0–v0.5.0, was renamed to `@ytsuda/splash` for v0.7.0 and to `@ytsuda/ripple` for v0.8.0–v0.14.1, and returned to its original name because "ripple" was too generic to find and didn't say it is a shell tool. `@ytsuda/ripple` and `@ytsuda/splash` are deprecated; uninstall them and install `splashshell` to keep receiving updates. In your MCP config, replace the `ripple` server entry with the `splash` one shown under [Install](#install), and move any custom adapters from `~/.ripple/adapters` to `~/.splashshell/adapters`. The GitHub repo moved from `yotsuda/ripple` back to `yotsuda/splashshell`; GitHub redirects old clone URLs automatically.
+Back to `splashshell` at v0.15.0. The project first shipped as `splashshell` on npm for v0.1.0–v0.5.0, was renamed to `@ytsuda/splash` for v0.7.0 and to `@ytsuda/ripple` for v0.8.0–v0.14.1, and returned to its original name because "ripple" was too generic to find and didn't say it is a shell tool. `@ytsuda/ripple` and `@ytsuda/splash` are deprecated; uninstall them and install `splashshell` to keep receiving updates. In your MCP config, replace the `ripple` server entry with the `splash` one shown under [Install](#install), and move any custom adapters from `~/.ripple/adapters` to `~/.splashshell/adapters`. The GitHub repo moved from `yotsuda/ripple` back to `yotsuda/SplashShell`; GitHub redirects old clone URLs automatically.
 
 ## License
 

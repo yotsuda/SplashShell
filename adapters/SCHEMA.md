@@ -132,7 +132,7 @@ ready:
   (pwsh + PSReadLine + Defender first-scan, slow corporate UNC `PSModulePath`)
   can legitimately take many seconds, and a startup timeout would mis-fire on
   exactly that slow-host population (see
-  [issue #9](https://github.com/yotsuda/splashshell/issues/9): a reporter set
+  [issue #9](https://github.com/yotsuda/SplashShell/issues/9): a reporter set
   `ready.timeout_ms: 100` believing it was a fix — it does nothing). A
   non-zero value is silently ignored; `0` is the only meaningful value.
   Kept in the schema as a forward-compat placeholder; if a real
