@@ -8,7 +8,7 @@
 
 ## Install
 
-No runtime prerequisite — splashshell ships as a self-contained NativeAOT binary (~13 MB, Windows x64). `npx` fetches it on first run.
+No runtime prerequisite — splashshell ships as a self-contained NativeAOT binary (~15–17 MB) for Windows x64, Linux x64 and macOS arm64. `npx` fetches it on first run.
 
 ```bash
 claude mcp add-json splash -s user '{"command":"npx","args":["-y","splashshell@latest"]}'

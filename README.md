@@ -8,7 +8,7 @@
 
 ## Install
 
-No runtime prerequisite — splashshell ships as a self-contained NativeAOT binary (~13 MB, Windows x64). `npx` fetches it on first run.
+No runtime prerequisite — splashshell ships as a self-contained NativeAOT binary (~15–17 MB) for Windows x64, Linux x64 and macOS arm64. `npx` fetches it on first run.
 
 ```bash
 claude mcp add-json splash -s user '{"command":"npx","args":["-y","splashshell@latest"]}'
@@ -187,7 +187,7 @@ cd SplashShell
 dotnet publish -c Release -r win-x64 -o ./dist
 ```
 
-The csproj has `PublishAot=true`, so the published binary is a NativeAOT single-exe with no .NET runtime dependency. The binary is `./dist/splashshell.exe` (~13 MB) — use the absolute path instead of the `npx` command in your MCP config.
+The csproj has `PublishAot=true`, so the published binary is a NativeAOT single-exe with no .NET runtime dependency. The binary is `./dist/splashshell.exe` (~15 MB) — use the absolute path instead of the `npx` command in your MCP config.
 
 ## Platform support
 
