@@ -81,7 +81,7 @@ splashshell opens a **real, visible terminal window**. You see every AI command 
 | Tool | Description |
 |------|-------------|
 | `list_shells` | Enumerate every adapter this splashshell build accepts as the `shell` argument — shells, REPLs, and debuggers. Each entry reports name, aliases, description, family (`shell` / `repl` / `debugger`), source (embedded vs. external YAML from `~/.splashshell/adapters`), and the resolved absolute executable path `start_console` would launch (or a `not found in PATH` note). Also surfaces startup load issues (parse errors, collisions, overrides) so an adapter YAML that silently failed to register is discoverable at runtime. Use before `start_console` to check what is actually available, or when diagnosing why an expected shell name is unrecognized. |
-| `start_console` | Open a visible terminal window. Pick any adapter — shells (bash, pwsh, zsh, cmd), REPLs (python, node, racket, ccl, abcl, sbcl, fsi, jshell, groovysh, lua, deno, sqlite3), or debuggers (perldb, jdb, pdb). Optional `cwd`, `banner`, and `reason` parameters. Reuses an existing standby of the same adapter unless `reason` is provided. |
+| `start_console` | Open a visible terminal window. Pick any adapter — shells (bash, pwsh, zsh, cmd), REPLs (python, node, racket, ccl, abcl, sbcl, bb, fsi, jshell, groovysh, lua, deno, sqlite3), or debuggers (perldb, jdb, pdb). Optional `cwd`, `banner`, and `reason` parameters. Reuses an existing standby of the same adapter unless `reason` is provided. |
 | `execute_command` | Run a pipeline. Optionally specify `shell` to target a specific shell type — finds an existing console of that shell, or auto-starts one. Times out cleanly with output cached for `wait_for_completion`. On timeout, includes a `partialOutput` snapshot so the AI can diagnose stuck commands immediately. |
 | `wait_for_completion` | Block until busy consoles finish and retrieve cached output (use after a command times out). |
 | `peek_console` | Read-only snapshot of what a console is currently displaying. On Windows, reads the console screen buffer directly (exact match with the visible terminal). On Linux/macOS, uses a built-in VT terminal interpreter as fallback. Specify a console by display name or PID, or omit to peek at the active console. Reports busy/idle state, running command, and elapsed time. |
@@ -99,13 +99,13 @@ Claude Code–compatible file primitives (`read_file`, `write_file`, `edit_file`
 
 ## Adapters
 
-splashshell ships **19 adapters** — 4 shells, 12 language REPLs, 3 debuggers — all defined declaratively in YAML and driven by a shared worker runtime. Start any of them with `start_console shell=<name>`, and the same OSC 633 command-lifecycle tracking, session persistence, cache-on-timeout, and auto-routing apply unchanged.
+splashshell ships **20 adapters** — 4 shells, 13 language REPLs, 3 debuggers — all defined declaratively in YAML and driven by a shared worker runtime. Start any of them with `start_console shell=<name>`, and the same OSC 633 command-lifecycle tracking, session persistence, cache-on-timeout, and auto-routing apply unchanged.
 
 **Shells (4)** — pwsh / powershell, bash, zsh, cmd
 
-**REPLs (12)**
+**REPLs (13)**
 - **Languages**: Python, Node.js, Deno (TypeScript), Lua
-- **Lisp**: Racket, CCL / ABCL / SBCL (Common Lisp)
+- **Lisp**: Racket, CCL / ABCL / SBCL (Common Lisp), Babashka (`bb`, Clojure)
 - **JVM**: jshell (Java), groovysh (Apache Groovy)
 - **Other**: F# Interactive (fsi), SQLite3
 
