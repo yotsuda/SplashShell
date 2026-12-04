@@ -34,6 +34,29 @@ The `@latest` tag is important: without it, npx will happily keep reusing a stal
 
 </details>
 
+<details>
+<summary>OpenCode</summary>
+
+```bash
+opencode mcp add splash -- npx -y splashshell@latest
+```
+
+This adds splashshell to the global config, `~/.config/opencode/opencode.jsonc` (`%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows). To use it in one project only, put the same entry in that project's `opencode.json` instead:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "splash": {
+      "type": "local",
+      "command": ["npx", "-y", "splashshell@latest"]
+    }
+  }
+}
+```
+
+</details>
+
 ## Why splashshell?
 
 splashshell gives AI a **stateful and visible** REPL session — the same window you can read along with and type into yourself. That combination unlocks workflows other MCP servers can't support: secrets the AI never sees, full PowerShell module ecosystems, real debugger sessions.
