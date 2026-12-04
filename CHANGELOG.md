@@ -11,7 +11,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Fixed
 
 - **An execute sent right after the previous result no longer gets `busy`.** The worker hands a result back before it clears its busy flag, and a caller that sent the next command in between was refused although nothing was running. It now waits (up to 2 s) for the previous command to finish tidying up. Scripted callers and `--adapter-tests` hit this; `bb`'s setup-then-eval test failed about one run in three. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
-- **`--adapter-tests` says why a test failed.** A refused execute (`busy`, `error (incomplete_input)`), a timeout, or output that did not match the expected pattern is printed under the FAIL line; a refused setup step is reported too. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
+- **`--adapter-tests` says why a test failed.** A refused execute (`busy`, `error (incomplete_input)`), a timeout, or output that did not match the expected pattern is printed just above the FAIL line; a refused setup step is reported too. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
 
 ## [0.15.0] - 2026-12-03
 
