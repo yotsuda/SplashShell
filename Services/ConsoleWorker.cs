@@ -184,6 +184,13 @@ public class ConsoleWorker
     // can never race on the same TaskCompletionSource.
     private long _commandIdSeq;
     private readonly Dictionary<long, TaskCompletionSource<CommandResult>> _inlineDeliveriesById = new();
+    // Set under _cacheLock when FinalizeSnapshotAsync hands a result
+    // off (Step 6) and completed once it has released the tracker's
+    // busy flag (Step 9). Between the two, the command is finished but
+    // Busy still reads true: an execute arriving then waits on this
+    // instead of answering busy (#23).
+    private TaskCompletionSource? _finalizeTail;
+    private const int FinalizeTailWaitMs = 2000;
     // Display identity supplied by the proxy at claim / set_title time.
     // Baked into every finalized CommandResult's statusLine so cache
     // entries stay self-describing — §7 of the splashshell issue #1 plan.
@@ -2657,6 +2664,19 @@ public class ConsoleWorker
         // observe !Busy here and race through the tempfile I/O below. The
         // authoritative registration-atomic re-check happens under
         // _cacheLock immediately before RegisterCommand.
+        //
+        // Busy can also mean the previous command's result is already on
+        // its way and FinalizeSnapshotAsync is only tidying up before it
+        // releases the flag. A caller that sends the next execute as soon
+        // as that result arrives lands in this window (#23); wait for the
+        // release instead of refusing a command that would run fine.
+        if (_tracker.Busy)
+        {
+            Task? tail;
+            lock (_cacheLock) tail = _finalizeTail?.Task;
+            if (tail != null)
+                await Task.WhenAny(tail, Task.Delay(FinalizeTailWaitMs, ct));
+        }
         if (_tracker.Busy)
         {
             _tracker.FlipToCacheMode();
@@ -3440,6 +3460,10 @@ public class ConsoleWorker
             bool delivered = false;
             lock (_cacheLock)
             {
+                // Before the hand-off, so an execute sent the moment the
+                // result arrives finds it and waits for Step 9.
+                _finalizeTail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
                 if (snapshot.InlineDeliveryId is long inlineId
                     && _inlineDeliveriesById.TryGetValue(inlineId, out var pending)
                     && !pending.Task.IsCompleted)
@@ -3530,6 +3554,14 @@ public class ConsoleWorker
             // command that registered while this finalize was still
             // running.
             _tracker.ReleaseAiCommand(snapshot.Generation);
+
+            TaskCompletionSource? tail;
+            lock (_cacheLock)
+            {
+                tail = _finalizeTail;
+                _finalizeTail = null;
+            }
+            tail?.TrySetResult();
         }
     }
 

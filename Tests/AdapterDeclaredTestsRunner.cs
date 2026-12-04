@@ -348,8 +348,14 @@ public static class AdapterDeclaredTestsRunner
             },
             TimeSpan.FromSeconds(20));
 
+        // A completed execute carries no `status`; busy / error
+        // (incomplete_input, ...) responses do. Say which one, or the
+        // FAIL line reads as "empty output" with no reason.
+        var rejection = DescribeRejection(evalResp);
+        if (rejection != null) return Fail($"eval {rejection}");
+
         var timedOut = evalResp.TryGetProperty("timedOut", out var t) && t.GetBoolean();
-        if (timedOut) return false;
+        if (timedOut) return Fail("eval timed out");
 
         var rawOutput = evalResp.TryGetProperty("output", out var o) ? o.GetString() ?? "" : "";
         // REPLs (Python, Node) emit colorized output via their default
@@ -384,7 +390,8 @@ public static class AdapterDeclaredTestsRunner
             // the author wrote `^2$` expecting a line match). Singleline
             // so `.` matches newlines for multi-line captures.
             var re = new Regex(test.Expect, RegexOptions.Multiline | RegexOptions.Singleline);
-            if (!re.IsMatch(output)) return false;
+            if (!re.IsMatch(output))
+                return Fail($"output did not match /{test.Expect}/: \"{output}\"");
         }
 
         // expect_exit_code is suppressed when exit_code_is_unreliable
@@ -440,6 +447,25 @@ public static class AdapterDeclaredTestsRunner
         return true;
     }
 
+    private static bool Fail(string reason)
+    {
+        Console.Error.WriteLine($"    {reason}");
+        return false;
+    }
+
+    /// <summary>
+    /// "returned status=busy" / "returned status=error (incomplete_input)"
+    /// for an execute response that was refused, null for one that ran.
+    /// </summary>
+    private static string? DescribeRejection(System.Text.Json.JsonElement resp)
+    {
+        if (!resp.TryGetProperty("status", out var s)) return null;
+        var text = $"returned status={s.GetString()}";
+        if (resp.TryGetProperty("error", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.String)
+            text += $" ({e.GetString()})";
+        return text;
+    }
+
     private static async Task<string?> GetStatusCwdAsync(string pipeName)
     {
         try
@@ -472,7 +498,7 @@ public static class AdapterDeclaredTestsRunner
     /// </summary>
     private static async Task ExecuteIgnoringOutputAsync(string pipeName, string command)
     {
-        await ConsoleWorkerTests.SendRequest(
+        var resp = await ConsoleWorkerTests.SendRequest(
             pipeName,
             w =>
             {
@@ -481,6 +507,10 @@ public static class AdapterDeclaredTestsRunner
                 w.WriteNumber("timeout", 15000);
             },
             TimeSpan.FromSeconds(20));
+        // The output is discarded, but a refused setup leaves the state
+        // the eval depends on missing: name it next to the FAIL line.
+        if (DescribeRejection(resp) is string rejection)
+            Console.Error.WriteLine($"    setup {rejection}: {command}");
     }
 
 }
