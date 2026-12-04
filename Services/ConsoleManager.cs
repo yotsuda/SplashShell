@@ -1567,6 +1567,8 @@ public class ConsoleManager
     ///   2. An exact display name ("#43060 Reggae").
     ///   3. A case-insensitive substring of the display name
     ///      ("Reggae", "reggae", "43060").
+    ///   4. An adapter name or alias ("python", "powershell") when
+    ///      exactly one of the agent's consoles runs that adapter.
     /// Returns null if nothing matches, or if the match is ambiguous
     /// across multiple consoles. Caller must hold _lock.
     /// </summary>
@@ -1593,7 +1595,19 @@ public class ConsoleManager
             .Select(kv => (int?)kv.Key)
             .ToList();
 
-        return matches.Count == 1 ? matches[0] : null;
+        if (matches.Count > 0)
+            return matches.Count == 1 ? matches[0] : null;
+
+        // Adapter name: lets "peek after an empty execute" name the console
+        // by the shell it just used (#21). Aliases go through the registry.
+        var family = AdapterRegistry.Default?.Find(selector)?.Name ?? selector;
+        var byFamily = _consoles
+            .Where(kv => kv.Value.OwnerAgentId == agentId
+                && string.Equals(kv.Value.ShellFamily, family, StringComparison.OrdinalIgnoreCase))
+            .Select(kv => (int?)kv.Key)
+            .ToList();
+
+        return byFamily.Count == 1 ? byFamily[0] : null;
     }
 
     public record PeekResult(

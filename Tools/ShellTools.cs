@@ -292,7 +292,7 @@ public class ShellTools
     [Description("Send raw keystrokes to a busy console's PTY input. ONLY works when the target console is busy (idle consoles are rejected — use execute_command instead). Use this to: respond to an interactive prompt (Read-Host, password, y/n confirmation); send Ctrl+C (\\u0003) to interrupt a stuck or runaway command; exit a watch-mode TUI (q, Ctrl+C); send Enter (\\r) to dismiss a 'Press Enter to continue' pause; send arrow keys (\\u001b[A/B/C/D) to navigate a TUI menu. Always peek_console first to verify what the console is waiting for, then send_input with the appropriate response. Input is sent as-is — include \\r for Enter, \\u0003 for Ctrl+C, \\u001b[A for arrow-up, etc. JSON does not support \\xNN escapes; use \\uNNNN. Max 256 chars per call.")]
     public static async Task<string> SendInput(
         ConsoleManager consoleManager,
-        [Description("Which console to send input to. Accepts a PID number or a display-name substring (e.g. \"Poseidon\" matches \"#10612 Poseidon\"). Required — you must specify the target.")]
+        [Description("Which console to send input to. Accepts a PID number, a display-name substring (e.g. \"Poseidon\" matches \"#10612 Poseidon\"), or an adapter name (e.g. \"python\") when only one console runs it. Required — you must specify the target.")]
         string console,
         [Description("The raw input to send to the PTY. Sent as-is. Use \\r for Enter, \\u0003 for Ctrl+C, \\u001b[A for arrow up, etc. JSON does not support \\xNN escapes — use \\uNNNN. Max 256 chars.")]
         string input,
@@ -327,7 +327,7 @@ public class ShellTools
     [Description("Snapshot what a console has been printing recently — the output from the currently running command (since it started executing), plus the next prompt once it finishes. Use this to: check a busy console's progress without waiting for wait_for_completion (the peek pipe works during a running command); diagnose a timed-out execute_command (watch mode, interactive prompt, stalled progress); look in on a console that's busy with a user-typed command the AI can see is blocked. Read-only — does not interrupt or change anything. Returns the live rolling window (ANSI-stripped) plus busy / running-command / elapsed metadata. Works on any console — if you need to observe one other than your active one, pass its display name or PID in `console`.")]
     public static async Task<string> PeekConsole(
         ConsoleManager consoleManager,
-        [Description("Which console to peek at. Accepts a PID number or a display-name substring (e.g. \"Reggae\" matches \"#43060 Reggae\"). Omit to peek at your current active console. Crucial when you need to observe a different console than the one you'd normally send commands to — for example, a console that just returned busy for execute_command.")]
+        [Description("Which console to peek at. Accepts a PID number, a display-name substring (e.g. \"Reggae\" matches \"#43060 Reggae\"), or an adapter name (e.g. \"python\") when only one console runs it. Omit to peek at your current active console. Crucial when you need to observe a different console than the one you'd normally send commands to — for example, a console that just returned busy for execute_command.")]
         string? console = null,
         [Description("Agent ID for sub-agent console isolation.")]
         string? agent_id = null,

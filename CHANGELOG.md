@@ -2,6 +2,17 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`peek_console` / `send_input` accept an adapter name.** `console: "python"` (or an alias such as `powershell`) picks the calling agent's console of that adapter when there is exactly one, so peeking after an empty `execute_command` takes one step. PIDs and display names are matched first, as before. ([#21](https://github.com/yotsuda/SplashShell/issues/21))
+
+### Fixed
+
+- **An execute sent right after the previous result no longer gets `busy`.** The worker hands a result back before it clears its busy flag, and a caller that sent the next command in between was refused although nothing was running. It now waits (up to 2 s) for the previous command to finish tidying up. Scripted callers and `--adapter-tests` hit this; `bb`'s setup-then-eval test failed about one run in three. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
+- **`--adapter-tests` says why a test failed.** A refused execute (`busy`, `error (incomplete_input)`), a timeout, or output that did not match the expected pattern is printed under the FAIL line; a refused setup step is reported too. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
+
 ## [0.15.0] - 2026-12-03
 
 **Back to the original name: splashshell.** "ripple" was too generic to find and didn't say it is a shell tool. The npm package is `splashshell` again (platform binaries: `@ytsuda/splashshell-{win32-x64,linux-x64,darwin-arm64}`), the binary is `splashshell(.exe)`, and the README registers the MCP server as `splash`. `@ytsuda/ripple` will be deprecated in favour of it.

@@ -42,6 +42,20 @@ public class ConsoleManagerTests
         Assert(manager.ResolveConsoleSelector("A", "4242") == 4242,
             "the owner can still resolve by pid");
 
+        // Adapter name, when exactly one of the agent's consoles runs it (#21).
+        manager.TestRegisterConsole(5151, "pipe-p", "#5151 Cobalt", "python", "python", "A");
+        Assert(manager.ResolveConsoleSelector("A", "python") == 5151,
+            "adapter name resolves the agent's only console of that adapter");
+        Assert(manager.ResolveConsoleSelector("B", "python") is null,
+            "adapter name does not reach another agent's console");
+        manager.TestRegisterConsole(5252, "pipe-p2", "#5252 Topaz", "python", "python", "A");
+        Assert(manager.ResolveConsoleSelector("A", "python") is null,
+            "adapter name with two consoles of that adapter is ambiguous");
+        Assert(manager.ResolveConsoleSelector("A", "Topaz") == 5252,
+            "display name still wins once the adapter name is ambiguous");
+        Assert(manager.ResolveConsoleSelector("A", "powershell") == 4242,
+            "adapter alias resolves through the registry");
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }
