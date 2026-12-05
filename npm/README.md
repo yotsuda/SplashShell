@@ -34,6 +34,28 @@ The `@latest` tag is important: without it, npx will happily keep reusing a stal
 
 </details>
 
+<details>
+<summary>OpenCode</summary>
+
+Add to `~/.config/opencode/opencode.jsonc` (`%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows), or to a project's `opencode.json` to use it in that project only:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "splash": {
+      "type": "local",
+      "command": ["npx", "-y", "splashshell@latest"],
+      "timeout": 180000
+    }
+  }
+}
+```
+
+OpenCode gives up on a tool call after 60 seconds unless the entry sets `timeout` (in milliseconds); `execute_command` accepts `timeout_seconds` up to 170. `opencode mcp add splash -- npx -y splashshell@latest` also works, but it does not write `timeout`.
+
+</details>
+
 ## Why splashshell?
 
 splashshell gives AI a **stateful and visible** REPL session — the same window you can read along with and type into yourself. That combination unlocks workflows other MCP servers can't support: secrets the AI never sees, full PowerShell module ecosystems, real debugger sessions.
