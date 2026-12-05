@@ -382,6 +382,51 @@ public static class FileToolsTests
                     $"ReadFile accepts limit=0 ({zeroLimit})");
             }
 
+            // --- Windows: a path starting with / or \ without a drive letter is refused (#24) ---
+            {
+                foreach (var refused in new[] { "/home/user/x.svg", "\\temp\\x.txt", "/", "\\" })
+                {
+                    var err = FileTools.CheckDrivelessRootedPath(refused, isWindows: true);
+                    Assert(err != null && err.StartsWith("Error: Path has no drive letter"),
+                        $"driveless rooted path refused on Windows: {refused} ({err})");
+                }
+                foreach (var accepted in new[] { "C:\\x\\y.txt", "C:/x/y.txt", "\\\\server\\share\\x", "//server/share/x",
+                                                 "\\\\?\\C:\\x", "C:foo", "out\\x.svg", "out/x.svg", "x.txt", "" })
+                {
+                    Assert(FileTools.CheckDrivelessRootedPath(accepted, isWindows: true) == null,
+                        $"path accepted on Windows: \"{accepted}\"");
+                }
+                Assert(FileTools.CheckDrivelessRootedPath(null, isWindows: true) == null,
+                    "null path (search/find default) accepted on Windows");
+                Assert(FileTools.CheckDrivelessRootedPath("/home/user/x.svg", isWindows: false) == null,
+                    "/home/user/x.svg accepted on Linux and macOS");
+
+                if (OperatingSystem.IsWindows())
+                {
+                    // Through the tools themselves: nothing is created on the current drive.
+                    var probeDir = "\\splashshell-nodrive-" + Guid.NewGuid().ToString("N");
+                    var probe = probeDir + "\\x.txt";
+                    try
+                    {
+                        var w = FileTools.WriteFile(probe, "x\n").GetAwaiter().GetResult();
+                        Assert(w.StartsWith("Error: Path has no drive letter") && !Directory.Exists(probeDir),
+                            $"WriteFile refuses {probe} and creates nothing ({w})");
+                        var r = FileTools.ReadFile(probe).GetAwaiter().GetResult();
+                        Assert(r.StartsWith("Error: Path has no drive letter"), $"ReadFile refuses {probe} ({r})");
+                        var e = FileTools.EditFile(probe, "a", "b").GetAwaiter().GetResult();
+                        Assert(e.StartsWith("Error: Path has no drive letter"), $"EditFile refuses {probe} ({e})");
+                        var s = FileTools.SearchFiles("x", probeDir).GetAwaiter().GetResult();
+                        Assert(s.StartsWith("Error: Path has no drive letter"), $"SearchFiles refuses {probeDir} ({s})");
+                        var f = FileTools.FindFiles("*", probeDir).GetAwaiter().GetResult();
+                        Assert(f.StartsWith("Error: Path has no drive letter"), $"FindFiles refuses {probeDir} ({f})");
+                    }
+                    finally
+                    {
+                        if (Directory.Exists(probeDir)) Directory.Delete(probeDir, recursive: true);
+                    }
+                }
+            }
+
             // --- FindFiles glob semantics (Microsoft.Extensions.FileSystemGlobbing) ---
             {
                 var globRoot = Path.Combine(tmpRoot, "glob-root");

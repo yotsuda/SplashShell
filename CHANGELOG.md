@@ -11,6 +11,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Fixed
 
 - **An execute sent right after the previous result no longer gets `busy`.** The worker hands a result back before it clears its busy flag, and a caller that sent the next command in between was refused although nothing was running. It now waits (up to 2 s) for the previous command to finish tidying up. Scripted callers and `--adapter-tests` hit this; `bb`'s setup-then-eval test failed about one run in three. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
+- **On Windows, the file tools refuse a path that starts with `/` or `\` but has no drive letter.** `write_file path: /home/user/x.svg`, a Linux-style guess, resolved against the current drive and silently created `C:\home\user\`. `read_file`, `write_file`, `edit_file`, `search_files` and `find_files` now return an error asking for the full path, so the model retries with the right one. UNC paths (`\\server\share`), drive-relative `C:foo` and relative paths work as before; nothing changes on Linux and macOS. ([#24](https://github.com/yotsuda/SplashShell/issues/24))
 - **`--adapter-tests` says why a test failed.** A refused execute (`busy`, `error (incomplete_input)`), a timeout, or output that did not match the expected pattern is printed just above the FAIL line; a refused setup step is reported too. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
 
 ## [0.15.0] - 2026-12-03

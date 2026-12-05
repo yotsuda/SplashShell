@@ -35,6 +35,7 @@ public class FileTools
         [Description("Maximum number of lines to read")] int limit = 2000,
         CancellationToken cancellationToken = default)
     {
+        if (CheckDrivelessRootedPath(path) is { } pathError) return pathError;
         if (offset < 0) return $"Error: offset must be >= 0 (got {offset})";
         if (limit < 0) return $"Error: limit must be >= 0 (got {limit})";
         if (!File.Exists(path)) return $"Error: File not found: {path}";
@@ -75,6 +76,7 @@ public class FileTools
         [Description("Optional encoding override for conversion. Usually leave unset to auto-preserve. Accepts: utf-8, utf-8-bom, utf-16, utf-16be, utf-32, shift_jis/sjis/cp932, euc-jp, iso-2022-jp, big5, gb2312/gbk/gb18030, euc-kr, windows-125x, iso-8859-x, ascii.")] string? encoding = null,
         CancellationToken cancellationToken = default)
     {
+        if (CheckDrivelessRootedPath(path) is { } pathError) return Task.FromResult(pathError);
         var dir = Path.GetDirectoryName(path);
         if (dir != null && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
@@ -114,6 +116,7 @@ public class FileTools
         [Description("Replace all occurrences (default: false, requires unique match)")] bool replace_all = false,
         CancellationToken cancellationToken = default)
     {
+        if (CheckDrivelessRootedPath(path) is { } pathError) return Task.FromResult(pathError);
         if (!File.Exists(path)) return Task.FromResult($"Error: File not found: {path}");
 
         var meta = FileMetadataHelper.DetectFileMetadata(path);
@@ -427,6 +430,7 @@ public class FileTools
         [Description("Maximum number of matching lines to return")] int max_results = 50,
         CancellationToken cancellationToken = default)
     {
+        if (CheckDrivelessRootedPath(path) is { } pathError) return pathError;
         var regex = GetSearchRegex(pattern);
         var basePath = path ?? Directory.GetCurrentDirectory();
         var results = new List<string>();
@@ -459,6 +463,7 @@ public class FileTools
         [Description("Maximum number of files to return")] int max_results = 200,
         CancellationToken cancellationToken = default)
     {
+        if (CheckDrivelessRootedPath(path) is { } pathError) return Task.FromResult(pathError);
         var dir = path ?? Directory.GetCurrentDirectory();
         if (!Directory.Exists(dir)) return Task.FromResult($"Error: directory not found: {dir}");
 
@@ -471,6 +476,31 @@ public class FileTools
     }
 
     // --- Helpers ---
+
+    /// <summary>
+    /// On Windows, a path that starts with '/' or '\' but has no drive letter
+    /// ("/home/user/x.svg", "\temp\x.txt") resolves against the current drive,
+    /// so a model that guesses a Linux location silently gets C:\home\user\
+    /// created. Such a path is refused with an error asking for the full path.
+    /// UNC paths ("\\server\share", "//server/share"), drive-relative "C:foo"
+    /// and plain relative paths pass. Returns the error text, or null. (#24)
+    /// </summary>
+    internal static string? CheckDrivelessRootedPath(string? path) =>
+        CheckDrivelessRootedPath(path, OperatingSystem.IsWindows());
+
+    // The rule is written out rather than taken from Path.IsPathFullyQualified,
+    // which follows the host OS, so tests run the Windows rule on any OS. On
+    // Windows a path that starts with a separator is fully qualified only when
+    // the next character is a separator too (UNC, or a \\?\ / \\.\ device path).
+    internal static string? CheckDrivelessRootedPath(string? path, bool isWindows)
+    {
+        if (!isWindows || string.IsNullOrEmpty(path)) return null;
+        static bool IsSep(char c) => c == '/' || c == '\\';
+        if (!IsSep(path[0])) return null;
+        if (path.Length >= 2 && IsSep(path[1])) return null;
+        return $"Error: Path has no drive letter: {path}. On Windows it would resolve against the current drive. "
+             + "Pass the full path with its drive letter (e.g. C:\\...), or a relative path.";
+    }
 
     // Filesystem walk cycle detection. Symlinks / Windows junctions can
     // form loops (`ln -s . self`, junction pointing at an ancestor); a
