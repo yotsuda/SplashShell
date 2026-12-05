@@ -1811,7 +1811,7 @@ public class ConsoleWorkerTests
     {
         timeout ??= TimeSpan.FromSeconds(5);
         using var cts = new CancellationTokenSource(timeout.Value);
-        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         await client.ConnectAsync(cts.Token);
 

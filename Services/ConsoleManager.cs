@@ -1166,7 +1166,8 @@ public class ConsoleManager
     private async Task<JsonElement> SendPipeRequestAsync(string pipeName, Action<Utf8JsonWriter> writeBody, TimeSpan timeout)
     {
         using var cts = new CancellationTokenSource(timeout);
-        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        // CurrentUserOnly: refuse a pipe that another user created under this name (#14).
+        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         await client.ConnectAsync(cts.Token);
 
@@ -1253,7 +1254,7 @@ public class ConsoleManager
         {
             try
             {
-                using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 await client.ConnectAsync(cts.Token);
 

@@ -14,6 +14,10 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **On Windows, the file tools refuse a path that starts with `/` or `\` but has no drive letter.** `write_file path: /home/user/x.svg`, a Linux-style guess, resolved against the current drive and silently created `C:\home\user\`. `read_file`, `write_file`, `edit_file`, `search_files` and `find_files` now return an error asking for the full path, so the model retries with the right one. UNC paths (`\\server\share`), drive-relative `C:foo` and relative paths work as before; nothing changes on Linux and macOS. ([#24](https://github.com/yotsuda/SplashShell/issues/24))
 - **`--adapter-tests` says why a test failed.** A refused execute (`busy`, `error (incomplete_input)`), a timeout, or output that did not match the expected pattern is printed just above the FAIL line; a refused setup step is reported too. ([#23](https://github.com/yotsuda/SplashShell/issues/23))
 
+### Security
+
+- **The worker's named pipes accept only the current user.** They were created with the default DACL, which also lets Everyone and `ANONYMOUS LOGON` read. The worker now creates them with `PipeOptions.CurrentUserOnly` (on Windows only the current user is granted access; on Unix a peer with another effective UID is refused), and the proxy connects with it too, so it refuses a pipe of the same name that another user created. Processes of the same user are trusted as before. ([#14](https://github.com/yotsuda/SplashShell/issues/14))
+
 ## [0.15.0] - 2026-12-03
 
 **Back to the original name: splashshell.** "ripple" was too generic to find and didn't say it is a shell tool. The npm package is `splashshell` again (platform binaries: `@ytsuda/splashshell-{win32-x64,linux-x64,darwin-arm64}`), the binary is `splashshell(.exe)`, and the README registers the MCP server as `splash`. `@ytsuda/ripple` will be deprecated in favour of it.

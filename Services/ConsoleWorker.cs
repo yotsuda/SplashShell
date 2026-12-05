@@ -2404,12 +2404,20 @@ public class ConsoleWorker
                 // instance count caps at NamedPipeServerStream.MaxAllowedServerInstances
                 // (~256 on Windows) but the worker only spawns a fixed few
                 // listening loops (see RunAsync), so the cap is never hit.
+                //
+                // CurrentUserOnly (#14): on Windows the pipe's DACL grants
+                // only the current user (instead of the default, which also
+                // lets Everyone read), and on Unix a peer with another
+                // effective UID is refused. Clients pass it too, so they
+                // also refuse a pipe of the same name created by another
+                // user. This is cross-user hardening; processes of the same
+                // user are trusted, as before.
                 server = new NamedPipeServerStream(
                     pipeName,
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             }
             catch (IOException ex)
             {
