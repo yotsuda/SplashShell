@@ -56,6 +56,25 @@ public class ConsoleManagerTests
         Assert(manager.ResolveConsoleSelector("A", "powershell") == 4242,
             "adapter alias resolves through the registry");
 
+        // Results kept because the client cancelled the tool call that would
+        // have carried them come back, in order, with the agent's next call.
+        var keptAgent = $"kept-{Guid.NewGuid():N}";
+        var otherAgent = $"other-{Guid.NewGuid():N}";
+        manager.KeepUndelivered(keptAgent, [
+            new ConsoleManager.ExecuteResult { Pid = 7001, Output = "kept-1", Command = "first" },
+            new ConsoleManager.ExecuteResult { Pid = 7002, Output = "kept-2", Command = "second" },
+        ]);
+        Assert(manager.CollectCachedOutputsAsync(otherAgent).GetAwaiter().GetResult().Count == 0,
+            "kept results do not reach another agent");
+        var drained = manager.CollectCachedOutputsAsync(keptAgent).GetAwaiter().GetResult();
+        Assert(drained.Count == 2 && drained[0].Output == "kept-1" && drained[1].Output == "kept-2",
+            $"kept results are delivered on the next call, in order ({string.Join(",", drained.Select(r => r.Output))})");
+        Assert(manager.CollectCachedOutputsAsync(keptAgent).GetAwaiter().GetResult().Count == 0,
+            "kept results are delivered once");
+        manager.KeepUndelivered(keptAgent, drained);
+        Assert(manager.CollectCachedOutputsAsync(keptAgent).GetAwaiter().GetResult().Count == 2,
+            "results drained by a call that was cancelled too are kept again");
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }

@@ -2460,6 +2460,12 @@ public class ConsoleWorker
         }
     }
 
+    private JsonElement FlipToCache()
+    {
+        _tracker.FlipToCacheMode();
+        return SerializeResponse(w => w.WriteString("status", "ok"));
+    }
+
     private async Task<JsonElement> HandleRequestAsync(JsonElement request, CancellationToken ct)
     {
         var type = request.TryGetProperty("type", out var typeProp) ? typeProp.GetString() : null;
@@ -2514,6 +2520,10 @@ public class ConsoleWorker
             "display_banner" => await HandleDisplayBannerAsync(request, ct),
             "claim" => HandleClaim(request),
             "ping" => SerializeResponse(w => w.WriteString("status", "ok")),
+            // The proxy's client cancelled the execute_command call that is
+            // waiting on the running command: detach it so its result goes
+            // to the cache instead of an inline response nobody will read.
+            "flip_to_cache" => FlipToCache(),
             _ => SerializeResponse(w => w.WriteString("error", $"Unknown request type: {type}")),
         };
     }

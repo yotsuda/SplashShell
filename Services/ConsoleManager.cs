@@ -155,6 +155,42 @@ public class ConsoleManager
         return state;
     }
 
+    // Results whose tool call the client cancelled after they had been
+    // returned inline or drained from a worker. The response to a cancelled
+    // call is never read, so they are kept here and delivered with the
+    // agent's next tool call, ahead of anything drained then.
+    private readonly Dictionary<string, List<ExecuteResult>> _undelivered = new();
+
+    /// <summary>
+    /// Keep results the client will not read (its tool call was cancelled)
+    /// for the agent's next tool call. A completed command result also
+    /// clears the console's busy mark set when the cancel arrived.
+    /// </summary>
+    public void KeepUndelivered(string agentId, IEnumerable<ExecuteResult> results)
+    {
+        lock (_lock)
+        {
+            if (!_undelivered.TryGetValue(agentId, out var list))
+                _undelivered[agentId] = list = new List<ExecuteResult>();
+            foreach (var r in results)
+            {
+                list.Add(r);
+                if (!r.TimedOut && r.Pid != 0)
+                    GetOrCreateAgentState(agentId).KnownBusyPids.Remove(r.Pid);
+            }
+            if (list.Count == 0) _undelivered.Remove(agentId);
+        }
+    }
+
+    private List<ExecuteResult> TakeUndelivered(string agentId)
+    {
+        lock (_lock)
+        {
+            if (!_undelivered.Remove(agentId, out var list)) return new List<ExecuteResult>();
+            return list;
+        }
+    }
+
     private void MarkPipeBusy(string agentId, int pid)
     {
         lock (_lock) GetOrCreateAgentState(agentId).KnownBusyPids.Add(pid);
@@ -406,7 +442,7 @@ public class ConsoleManager
     /// Execute a command on the active console via Named Pipe.
     /// Serialized via _toolLock.
     /// </summary>
-    public async Task<ExecuteResult> ExecuteCommandAsync(string command, int timeoutSeconds, string agentId = "default", string? shell = null)
+    public async Task<ExecuteResult> ExecuteCommandAsync(string command, int timeoutSeconds, string agentId = "default", string? shell = null, CancellationToken clientCancel = default)
     {
         // Cap the caller-supplied timeout at the MCP ceiling so the
         // pipe wait + worker timer both unwind within the 3-minute
@@ -418,11 +454,11 @@ public class ConsoleManager
         // wrapper salvages the result on the next tool call.
         timeoutSeconds = Math.Clamp(timeoutSeconds, 0, MaxExecuteTimeoutSeconds);
         await _toolLock.WaitAsync();
-        try { return await ExecuteCommandInnerAsync(command, timeoutSeconds, agentId, shell); }
+        try { return await ExecuteCommandInnerAsync(command, timeoutSeconds, agentId, shell, clientCancel); }
         finally { _toolLock.Release(); }
     }
 
-    private async Task<ExecuteResult> ExecuteCommandInnerAsync(string command, int timeoutSeconds, string agentId, string? shell)
+    private async Task<ExecuteResult> ExecuteCommandInnerAsync(string command, int timeoutSeconds, string agentId, string? shell, CancellationToken clientCancel)
     {
         var plan = await PlanExecutionAsync(command, agentId, shell);
         if (plan.EarlyResult != null) return plan.EarlyResult;
@@ -436,7 +472,8 @@ public class ConsoleManager
             timeoutSeconds: timeoutSeconds,
             agentId: agentId,
             shell: shell,
-            routingNotice: plan.RoutingNotice);
+            routingNotice: plan.RoutingNotice,
+            clientCancel: clientCancel);
     }
 
     /// <summary>
@@ -953,7 +990,8 @@ public class ConsoleManager
         int timeoutSeconds,
         string agentId,
         string? shell,
-        string? routingNotice)
+        string? routingNotice,
+        CancellationToken clientCancel)
     {
         try
         {
@@ -1030,6 +1068,22 @@ public class ConsoleManager
                     // AI has visible signal if the cd didn't happen.
                 }
             }
+
+            // The client gave up on this tool call (its own timeout, or the
+            // user cancelled): nothing will read the inline result, so ask
+            // the worker to flip the command to cache mode now. The pending
+            // execute below then unwinds with timedOut, and the result is
+            // drained on the agent's next tool call. A result that still
+            // comes back inline is kept by the caller (KeepUndelivered).
+            using var cancelRegistration = clientCancel.Register(() =>
+            {
+                MarkPipeBusy(agentId, consolePid);
+                _ = Task.Run(async () =>
+                {
+                    try { await SendPipeRequestAsync(pipeName, w => w.WriteString("type", "flip_to_cache"), TimeSpan.FromSeconds(3)); }
+                    catch { }
+                });
+            });
 
             var response = await SendPipeRequestAsync(pipeName, w =>
             {
@@ -1775,7 +1829,7 @@ public class ConsoleManager
 
     public async Task<List<ExecuteResult>> CollectCachedOutputsAsync(string agentId)
     {
-        var results = new List<ExecuteResult>();
+        var results = TakeUndelivered(agentId);
 
         foreach (var pipe in EnumeratePipes(ProxyPid, agentId))
         {

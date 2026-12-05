@@ -182,7 +182,7 @@ public class ShellTools
             ? $"Reusing standby {result.DisplayName}{shellInfo}{cwdInfo}."
             : $"Console {result.DisplayName}{shellInfo} opened{cwdInfo}.";
 
-        return await AppendCachedOutputs(consoleManager, agentId, response);
+        return await AppendCachedOutputs(consoleManager, agentId, response, cancellationToken);
     }
 
     [McpServerTool]
@@ -204,7 +204,7 @@ public class ShellTools
         if (string.IsNullOrWhiteSpace(shell))
             return "✗ `shell` is required. Pass shell=\"pwsh\" / \"bash\" / \"zsh\" / \"cmd\" / or a registered REPL adapter name (python, duckdb, psql, node, ...). Stating the target shell on every execute_command call prevents silent routing into whatever console happened to be active — a REPL you were just talking to could otherwise interpret your next shell pipeline as input.";
         var agentId = agent_id ?? "default";
-        var result = await consoleManager.ExecuteCommandAsync(pipeline, timeout_seconds, agentId, shell);
+        var result = await consoleManager.ExecuteCommandAsync(pipeline, timeout_seconds, agentId, shell, cancellationToken);
 
         string response;
         if (result.TimedOut)
@@ -238,7 +238,13 @@ public class ShellTools
         if (!string.IsNullOrEmpty(result.Notice))
             response = $"{result.Notice}\n\n{response}";
 
-        return await AppendCachedOutputs(consoleManager, agentId, response, excludePid: result.Pid);
+        // The client cancelled this call (its own timeout, or the user) and
+        // will not read this response: keep a finished result for the next
+        // tool call instead of losing it.
+        if (cancellationToken.IsCancellationRequested && !result.TimedOut && !result.Switched)
+            consoleManager.KeepUndelivered(agentId, [result]);
+
+        return await AppendCachedOutputs(consoleManager, agentId, response, cancellationToken, excludePid: result.Pid);
     }
 
     [McpServerTool]
@@ -258,7 +264,7 @@ public class ShellTools
 
         if (result.HadNoBusyPids)
             return await AppendCachedOutputs(consoleManager, agentId,
-                "No AI-initiated commands are currently running. Nothing to wait for.");
+                "No AI-initiated commands are currently running. Nothing to wait for.", cancellationToken);
 
         var sb = new StringBuilder();
         foreach (var r in result.Completed)
@@ -285,7 +291,12 @@ public class ShellTools
                 sb.AppendLine(FormatBusyLine(b));
         }
 
-        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString().TrimEnd());
+        // Results drained above leave the worker's cache for good: if the
+        // client cancelled this call, keep them for the next tool call.
+        if (cancellationToken.IsCancellationRequested)
+            consoleManager.KeepUndelivered(agentId, result.Completed);
+
+        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString().TrimEnd(), cancellationToken);
     }
 
     [McpServerTool]
@@ -310,7 +321,7 @@ public class ShellTools
         var result = await consoleManager.SendInputAsync(agentId, console, input);
         if (result == null)
             return await AppendCachedOutputs(consoleManager, agentId,
-                $"No console matches \"{console}\". Use the display name (e.g. \"Poseidon\") or PID shown in previous tool responses.");
+                $"No console matches \"{console}\". Use the display name (e.g. \"Poseidon\") or PID shown in previous tool responses.", cancellationToken);
 
         string response;
         if (result.Status == "ok")
@@ -320,7 +331,7 @@ public class ShellTools
         else
             response = $"✗ {result.DisplayName}: {result.Error}";
 
-        return await AppendCachedOutputs(consoleManager, agentId, response, excludePid: result.Pid);
+        return await AppendCachedOutputs(consoleManager, agentId, response, cancellationToken, excludePid: result.Pid);
     }
 
     [McpServerTool]
@@ -342,7 +353,7 @@ public class ShellTools
             var msg = !string.IsNullOrEmpty(console)
                 ? $"No console matches \"{console}\". Use the display name (e.g. \"Reggae\") or PID shown in previous tool responses."
                 : "No console to peek at. Start one with start_console first.";
-            return await AppendCachedOutputs(consoleManager, agentId, msg);
+            return await AppendCachedOutputs(consoleManager, agentId, msg, cancellationToken);
         }
 
         var shellInfo = peek.ShellFamily != null ? $" ({peek.ShellFamily})" : "";
@@ -391,7 +402,7 @@ public class ShellTools
             sb.Append(hex.ToString());
         }
 
-        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString(), excludePid: peek.Pid);
+        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString(), cancellationToken, excludePid: peek.Pid);
     }
 
     /// <summary>
@@ -418,11 +429,17 @@ public class ShellTools
     /// on consoles it isn't currently acting on. Pass excludePid to keep
     /// the response free of a duplicate busy line for the current console.
     /// </summary>
-    private static async Task<string> AppendCachedOutputs(ConsoleManager consoleManager, string agentId, string response, int excludePid = 0)
+    private static async Task<string> AppendCachedOutputs(ConsoleManager consoleManager, string agentId, string response, CancellationToken cancellationToken, int excludePid = 0)
     {
         var closed = consoleManager.DetectClosedConsoles(agentId);
         var cached = await consoleManager.CollectCachedOutputsAsync(agentId);
         var report = await consoleManager.CollectBusyStatusesAsync(agentId, excludePid);
+
+        // Drained results have left the workers' caches: if the client
+        // cancelled this call, it will not read them here, so keep them
+        // for the next tool call.
+        if (cancellationToken.IsCancellationRequested && cached.Count > 0)
+            consoleManager.KeepUndelivered(agentId, cached);
 
         if (closed.Count == 0 && cached.Count == 0 && report.Busy.Count == 0 && report.Finished.Count == 0)
             return response;

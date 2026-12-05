@@ -52,7 +52,7 @@ Add to `~/.config/opencode/opencode.jsonc` (`%USERPROFILE%\.config\opencode\open
 }
 ```
 
-OpenCode gives up on a tool call after 60 seconds unless the entry sets `timeout` (in milliseconds); `execute_command` accepts `timeout_seconds` up to 170. `opencode mcp add splash -- npx -y splashshell@latest` also works, but it does not write `timeout`.
+OpenCode gives up on a tool call after 60 seconds unless the entry sets `timeout` (in milliseconds); `execute_command` accepts `timeout_seconds` up to 170. `opencode mcp add splash -- npx -y splashshell@latest` also works, but it does not write `timeout`; without it, the result of a command that runs past 60 seconds comes with the next tool call instead.
 
 </details>
 
