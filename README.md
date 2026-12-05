@@ -49,11 +49,14 @@ This adds splashshell to the global config, `~/.config/opencode/opencode.jsonc` 
   "mcp": {
     "splash": {
       "type": "local",
-      "command": ["npx", "-y", "splashshell@latest"]
+      "command": ["npx", "-y", "splashshell@latest"],
+      "timeout": 180000
     }
   }
 }
 ```
+
+OpenCode gives up on a tool call after 60 seconds unless the entry sets `timeout` (in milliseconds; seen with OpenCode 1.19.6). `execute_command` accepts `timeout_seconds` up to 170, so add `"timeout": 180000` to the entry, as above; `opencode mcp add` does not write it. Without it, a command given more than 60 seconds is cut off by OpenCode at 60.
 
 </details>
 
