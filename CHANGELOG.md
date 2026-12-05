@@ -2,7 +2,7 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.15.1] - 2026-12-05
 
 ### Added
 

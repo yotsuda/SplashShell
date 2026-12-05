@@ -1,6 +1,6 @@
 {
   "name": "@ytsuda/splashshell-linux-x64",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Linux x64 binary for splashshell.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",
