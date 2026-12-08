@@ -236,9 +236,76 @@ public static class CommandOutputCaptureTests
             cap.Dispose();
         }
 
+        // Retention cap: a command that prints far more than
+        // maxRetainedChars keeps only its most recent output. Scratch is
+        // two segments; older ones are deleted as new ones start, so the
+        // spilled chars still held never exceed the cap.
+        {
+            const int maxRetained = 1024;
+            var store = new FakeScratchStore();
+            var cap = new CommandOutputCapture(store, SmallHotBuffer, SnapshotDefault, maxRetained);
+            var text = Pattern(10_000);
+            // Append in uneven chunks so segment boundaries fall mid-append.
+            for (int i = 0; i < text.Length; i += 77)
+                cap.Append(text.AsSpan(i, Math.Min(77, text.Length - i)));
+
+            long retained = cap.RetainedStart;
+            Assert(cap.Length == text.Length, "retain: Length still counts every char");
+            Assert(retained > 0, $"retain: earliest output dropped (RetainedStart={retained})");
+            Assert(cap.Length - retained <= maxRetained + SmallHotBuffer,
+                $"retain: held chars bounded by cap + hot ({cap.Length - retained})");
+            Assert(store.CreatedCount - store.DeletedPaths.Count <= 2,
+                $"retain: at most two scratch segments live (created={store.CreatedCount}, deleted={store.DeletedPaths.Count})");
+
+            var held = cap.ReadSlice(retained, cap.Length - retained);
+            Assert(held == text[(int)retained..], "retain: held chars read back intact across segments");
+            Assert(cap.ReadSlice(0, 100) == "", "retain: a slice wholly before RetainedStart is empty");
+            Assert(cap.ReadSlice(retained - 10, 30) == text.Substring((int)retained, 20),
+                "retain: a slice that starts before RetainedStart begins at it");
+
+            using (var reader = cap.OpenSliceReader(0, cap.Length))
+                Assert(reader.ReadToEnd() == text[(int)retained..], "retain: reader from 0 yields the held tail");
+
+            cap.MarkCommandStart();
+            cap.Append("end");
+            Assert(cap.GetCurrentCommandSnapshot() == "end", "retain: snapshot unaffected");
+
+            int created = store.CreatedCount;
+            cap.Dispose();
+            Assert(store.DeletedPaths.Count == created, "retain: dispose deletes every segment");
+        }
+
+        // A reader opened before output pushed its start out resumes at
+        // the oldest char still held instead of failing.
+        {
+            const int maxRetained = 1024;
+            var store = new FakeScratchStore();
+            var cap = new CommandOutputCapture(store, SmallHotBuffer, SnapshotDefault, maxRetained);
+            var text = Pattern(5_000);
+            cap.Append(text.AsSpan(0, 600));
+            using var reader = cap.OpenSliceReader(0, 600);
+            var first = new char[50];
+            int n = reader.Read(first, 0, first.Length);
+            Assert(n == 50 && new string(first) == text[..50], "retain-reader: reads before the drop");
+            cap.Append(text.AsSpan(600));
+            long retained = cap.RetainedStart;
+            var rest = reader.ReadToEnd();
+            var expected = retained >= 600 ? "" : text[(int)Math.Max(retained, 50)..600];
+            Assert(rest == expected, $"retain-reader: resumes at RetainedStart ({retained}) without throwing");
+            cap.Dispose();
+        }
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }
+
+    // A different char at every offset (CJK ideographs from U+4E00; up to
+    // 20k chars) so a slice read from the wrong offset never compares equal.
+    private static string Pattern(int length)
+        => string.Create(length, 0, (span, _) =>
+        {
+            for (int i = 0; i < span.Length; i++) span[i] = (char)(0x4E00 + i);
+        });
 
     /// <summary>
     /// In-memory <see cref="ICaptureScratchStore"/>. Backs each scratch

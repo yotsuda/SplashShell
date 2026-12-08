@@ -67,6 +67,12 @@ public class OutputTruncationHelper
     // splash-dev / etc.) — the AI resolves that from its tool list.
     private const string InspectHintFormat = "Inspect with splashshell's search_files (pattern=\"<regex>\", path=\"{0}\") or read_file (path=\"{0}\", offset=<line>, limit=<count>).";
     private const string SaveFailedHeaderFormat = "Output too large ({0} characters). Could not save full output to file.";
+    // The same headers when the start of the output was dropped before it
+    // got here (CommandOutputCapture.DefaultMaxRetainedChars,
+    // CommandOutputRenderer.MaxRows): the file then holds the last part.
+    private const string DroppedOversizeHeaderFormat = "Output too large: the command printed more than splashshell keeps, so its earlier output was dropped. The last {0} characters are saved to: {1}";
+    private const string DroppedSaveFailedHeaderFormat = "Output too large: the command printed more than splashshell keeps, so its earlier output was dropped. Could not save the last {0} characters to a file.";
+    internal const string DroppedInlineNote = "(The command printed more than splashshell keeps, so its earlier output was dropped. This is the last part.)";
 
     // The threshold must exceed the combined preview sizes; otherwise the
     // head and tail slices overlap, producing duplicated content in the
@@ -121,12 +127,22 @@ public class OutputTruncationHelper
     /// header line reports the save failure instead of a path, matching
     /// PowerShell.MCP's fallback.
     /// </summary>
-    public virtual OutputTruncationResult Process(string output)
+    public OutputTruncationResult Process(string output) => Process(output, earlierOutputDropped: false);
+
+    /// <summary>
+    /// <see cref="Process(string)"/> for output whose start was dropped
+    /// upstream when <paramref name="earlierOutputDropped"/> is true: the
+    /// header then says so and calls the file the last part, not the full
+    /// output.
+    /// </summary>
+    public virtual OutputTruncationResult Process(string output, bool earlierOutputDropped)
     {
         ArgumentNullException.ThrowIfNull(output);
 
         if (output.Length <= TruncationThreshold)
-            return new OutputTruncationResult(DisplayOutput: output, SpillFilePath: null);
+            return new OutputTruncationResult(
+                DisplayOutput: earlierOutputDropped ? DroppedInlineNote + "\n" + output : output,
+                SpillFilePath: null);
 
         var headEnd = FindHeadBoundary(output, PreviewHeadSize);
         var head = output[..headEnd];
@@ -147,11 +163,13 @@ public class OutputTruncationHelper
         var sb = new StringBuilder();
         if (filePath != null)
         {
-            sb.AppendLine(string.Format(OversizeHeaderFormat, output.Length, filePath));
+            sb.AppendLine(string.Format(
+                earlierOutputDropped ? DroppedOversizeHeaderFormat : OversizeHeaderFormat, output.Length, filePath));
             sb.AppendLine(string.Format(InspectHintFormat, filePath));
         }
         else
-            sb.AppendLine(string.Format(SaveFailedHeaderFormat, output.Length));
+            sb.AppendLine(string.Format(
+                earlierOutputDropped ? DroppedSaveFailedHeaderFormat : SaveFailedHeaderFormat, output.Length));
 
         sb.AppendLine();
         sb.AppendLine(HeadSeparator);

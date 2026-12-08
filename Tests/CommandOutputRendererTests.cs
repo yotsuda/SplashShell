@@ -275,6 +275,26 @@ public static class CommandOutputRendererTests
                 $"short LF must not arm soft-wrap detector — expected \"hi\\n         X\", got {Quote(output)}");
         }
 
+        // Cursor moves far past a row's end must not pad without bound:
+        // each `\e[99999Cx\n` would otherwise grow a row to 100k cells.
+        {
+            var r = new CommandOutputRenderer();
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < 1_000; i++) sb.Append("\x1b[99999Cx\n");
+            r.Feed(sb.ToString());
+            var output = r.Render();
+            Assert(output.Length <= CommandOutputRenderer.MaxPaddingCells + 2_000,
+                $"padding: capped at MaxPaddingCells (rendered {output.Length} chars)");
+            Assert(output.TrimEnd().EndsWith("x") && output.Split('\n').Length == 1_000,
+                "padding: every x still written once the budget is spent");
+
+            var r2 = new CommandOutputRenderer();
+            r2.Feed("ab\x1b[5Cc\x1b[1G\x1b[99999999@z");
+            var output2 = r2.Render();
+            Assert(output2.StartsWith("z") && output2.Length <= CommandOutputRenderer.MaxCol + 10,
+                $"padding: ICH count clamped (rendered {output2.Length} chars)");
+        }
+
         Console.WriteLine($"CommandOutputRenderer: {pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }

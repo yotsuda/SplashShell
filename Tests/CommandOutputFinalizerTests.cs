@@ -69,6 +69,37 @@ public static class CommandOutputFinalizerTests
             cap.Dispose();
         }
 
+        // Earlier output dropped by the capture: Clean reads from the
+        // oldest char still held and reports the drop.
+        {
+            var cap = new CommandOutputCapture(DefaultCaptureScratchStore.Instance, 256, 128, maxRetainedChars: 2048);
+            for (int i = 1; i <= 2_000; i++) cap.Append($"line {i}\r\n");
+            var result = CommandOutputFinalizer.Clean(cap, 0, cap.Length, null, out bool dropped);
+            Assert(dropped, "drop: capture drop reported");
+            Assert(result.EndsWith("line 2000") && !result.Contains("line 1\n"),
+                "drop: cleaned output is the tail");
+            cap.Dispose();
+        }
+        {
+            var cap = new CommandOutputCapture();
+            cap.Append("small\r\n");
+            CommandOutputFinalizer.Clean(cap, 0, cap.Length, null, out bool dropped);
+            Assert(!dropped, "drop: nothing dropped for small output");
+            cap.Dispose();
+        }
+
+        // Earlier rows dropped by the renderer's row cap are reported too.
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 1; i <= CommandOutputRenderer.MaxRows + 5; i++) sb.Append(i).Append("\r\n");
+            var result = CommandOutputFinalizer.CleanString(sb.ToString(), null, out bool rowsDropped);
+            Assert(rowsDropped, "drop: renderer row cap reported");
+            Assert(result.EndsWith((CommandOutputRenderer.MaxRows + 5).ToString()) && !result.StartsWith("1\n"),
+                "drop: renderer keeps the last rows");
+            CommandOutputFinalizer.CleanString("a\r\nb\r\n", null, out bool few);
+            Assert(!few, "drop: no row drop for short output");
+        }
+
         // Empty window: clean of a zero-length slice returns "".
         {
             var cap = new CommandOutputCapture();

@@ -76,6 +76,19 @@ public sealed class CommandOutputCapture : IDisposable
     /// </summary>
     public const string ScratchDirectoryName = "splashshell.capture";
 
+    /// <summary>
+    /// Most chars of spilled output kept on disk for one command. A
+    /// command that prints more (a runaway loop, <c>yes</c>) keeps only
+    /// its most recent output: scratch is written in two segments of half
+    /// this size, and when the newer one fills, the older one is deleted.
+    /// So the scratch never holds more than this many chars (UTF-16: twice
+    /// as many bytes) and the finalizer never reads more than this plus
+    /// the hot buffer. The tail is what survives because the renderer
+    /// keeps only the last <see cref="CommandOutputRenderer.MaxRows"/>
+    /// rows anyway; 8M chars covers 100k rows of 80 chars.
+    /// </summary>
+    public const long DefaultMaxRetainedChars = 8L * 1024 * 1024;
+
     private const string ScratchFilePrefix = "splashshell_capture_";
     private const string ScratchFileSuffix = ".bin";
 
@@ -83,6 +96,7 @@ public sealed class CommandOutputCapture : IDisposable
     private readonly ICaptureScratchStore _scratchStore;
     private readonly int _hotBufferChars;
     private readonly int _defaultSnapshotChars;
+    private readonly long _segmentChars;
 
     // Hot ring: most recent _hotBufferChars of the capture. Older content
     // lives in _scratchStream at absolute char offset [0, _spilledChars).
@@ -97,8 +111,15 @@ public sealed class CommandOutputCapture : IDisposable
     private long _commandStart = -1;
     private long _commandEnd = -1;
 
+    // Scratch is two segments: the current one (appended to) and the
+    // previous one (read only). Each starts at an absolute char offset.
+    // Chars before the oldest live segment's base were dropped.
     private IDisposableStream? _scratchStream;
     private string? _scratchPath;
+    private long _scratchBase;
+    private IDisposableStream? _prevStream;
+    private string? _prevPath;
+    private long _prevBase;
     private bool _disposed;
 
     public CommandOutputCapture()
@@ -109,17 +130,35 @@ public sealed class CommandOutputCapture : IDisposable
     public CommandOutputCapture(
         ICaptureScratchStore scratchStore,
         int hotBufferChars = DefaultHotBufferChars,
-        int defaultSnapshotChars = DefaultSnapshotCharCap)
+        int defaultSnapshotChars = DefaultSnapshotCharCap,
+        long maxRetainedChars = DefaultMaxRetainedChars)
     {
         if (scratchStore is null) throw new ArgumentNullException(nameof(scratchStore));
         if (hotBufferChars <= 0) throw new ArgumentOutOfRangeException(nameof(hotBufferChars));
         if (defaultSnapshotChars <= 0) throw new ArgumentOutOfRangeException(nameof(defaultSnapshotChars));
+        if (maxRetainedChars < 2) throw new ArgumentOutOfRangeException(nameof(maxRetainedChars));
 
         _scratchStore = scratchStore;
         _hotBufferChars = hotBufferChars;
         _defaultSnapshotChars = defaultSnapshotChars;
+        _segmentChars = maxRetainedChars / 2;
         _hot = new char[hotBufferChars];
     }
+
+    /// <summary>
+    /// Absolute offset of the oldest char still held. Chars before it were
+    /// dropped to bound the scratch (see <see cref="DefaultMaxRetainedChars"/>);
+    /// reads that start earlier begin here instead.
+    /// </summary>
+    public long RetainedStart
+    {
+        get { lock (_lock) return RetainedStartLocked; }
+    }
+
+    private long RetainedStartLocked =>
+        _prevStream is not null ? _prevBase
+        : _scratchStream is not null ? _scratchBase
+        : _spilledChars;
 
     /// <summary>
     /// Total chars appended to this capture since creation. Monotonically
@@ -341,6 +380,7 @@ public sealed class CommandOutputCapture : IDisposable
             long end = _totalChars;
             if (end <= start) return "";
 
+            start = Math.Max(start, RetainedStartLocked);
             long available = end - start;
             long take = Math.Min(available, cap);
             long readFrom = end - take;
@@ -368,18 +408,22 @@ public sealed class CommandOutputCapture : IDisposable
             if (_disposed) return;
             _disposed = true;
 
-            var stream = _scratchStream;
-            var path = _scratchPath;
+            DropSegment(_scratchStream, _scratchPath);
+            DropSegment(_prevStream, _prevPath);
             _scratchStream = null;
+            _prevStream = null;
+        }
+    }
 
-            if (stream is not null)
-            {
-                try { stream.Dispose(); } catch { /* best effort */ }
-            }
-            if (path is not null)
-            {
-                try { _scratchStore.TryDelete(path); } catch { /* best effort */ }
-            }
+    private void DropSegment(IDisposableStream? stream, string? path)
+    {
+        if (stream is not null)
+        {
+            try { stream.Dispose(); } catch { /* best effort */ }
+        }
+        if (path is not null)
+        {
+            try { _scratchStore.TryDelete(path); } catch { /* best effort */ }
         }
     }
 
@@ -394,6 +438,13 @@ public sealed class CommandOutputCapture : IDisposable
     {
         long total = _totalChars;
         if (start >= total) return (total, 0);
+        long retained = RetainedStartLocked;
+        if (start < retained)
+        {
+            length -= retained - start;
+            start = retained;
+            if (length <= 0) return (start, 0);
+        }
         long end = start + length;
         if (end > total) end = total;
         if (end <= start) return (start, 0);
@@ -447,9 +498,7 @@ public sealed class CommandOutputCapture : IDisposable
         if (flushChars <= 0) return;
         if (flushChars > _hotLen) flushChars = _hotLen;
 
-        EnsureScratchOpenLocked();
-        _scratchStream!.WriteChars(_hot.AsSpan(0, flushChars));
-        _spilledChars += flushChars;
+        SpillCharsToScratch(_hot.AsSpan(0, flushChars));
 
         int retained = _hotLen - flushChars;
         if (retained > 0)
@@ -457,21 +506,64 @@ public sealed class CommandOutputCapture : IDisposable
         _hotLen = retained;
     }
 
+    /// <summary>
+    /// Append chars to the current scratch segment, starting a new one
+    /// whenever it is full. Starting one deletes the segment before it,
+    /// so at most two segments (<see cref="DefaultMaxRetainedChars"/>
+    /// chars) are ever on disk.
+    /// </summary>
     private void SpillCharsToScratch(ReadOnlySpan<char> chars)
     {
-        if (chars.Length == 0) return;
-        EnsureScratchOpenLocked();
-        _scratchStream!.WriteChars(chars);
-        _spilledChars += chars.Length;
+        while (chars.Length > 0)
+        {
+            EnsureScratchOpenLocked();
+            long room = _scratchBase + _segmentChars - _spilledChars;
+            if (room <= 0)
+            {
+                RotateScratchLocked();
+                continue;
+            }
+            int n = (int)Math.Min(room, chars.Length);
+            _scratchStream!.WriteChars(chars[..n]);
+            _spilledChars += n;
+            chars = chars[n..];
+        }
     }
 
+    private void RotateScratchLocked()
+    {
+        DropSegment(_prevStream, _prevPath);
+        _prevStream = _scratchStream;
+        _prevPath = _scratchPath;
+        _prevBase = _scratchBase;
+        _scratchStream = null;
+        _scratchPath = null;
+        _scratchBase = _spilledChars;
+        EnsureScratchOpenLocked();
+    }
+
+    /// <summary>
+    /// Read spilled chars <c>[absStart, absStart + dest.Length)</c>, which
+    /// must lie in <c>[RetainedStart, _spilledChars)</c>; the range may span
+    /// both segments.
+    /// </summary>
     private void ReadScratchLocked(long absStart, Span<char> dest)
     {
         if (dest.Length == 0) return;
         if (_scratchStream is null)
             throw new InvalidOperationException("Scratch stream missing while spilled chars > 0.");
+        if (absStart < RetainedStartLocked)
+            throw new InvalidOperationException("Read of dropped scratch chars.");
 
-        _scratchStream.ReadChars(absStart, dest);
+        if (_prevStream is not null && absStart < _scratchBase)
+        {
+            int fromPrev = (int)Math.Min(dest.Length, _scratchBase - absStart);
+            _prevStream.ReadChars(absStart - _prevBase, dest[..fromPrev]);
+            dest = dest[fromPrev..];
+            absStart += fromPrev;
+        }
+        if (dest.Length > 0)
+            _scratchStream.ReadChars(absStart - _scratchBase, dest);
     }
 
     private void EnsureScratchOpenLocked()
@@ -515,14 +607,14 @@ public sealed class CommandOutputCapture : IDisposable
             if (_disposed) throw new ObjectDisposedException(nameof(CaptureSliceReader));
             if (count == 0) return 0;
 
-            long remaining = _length - _position;
-            if (remaining <= 0) return 0;
-
-            int toRead = (int)Math.Min(count, Math.Min(remaining, PageChars));
             int written;
             lock (_owner._lock)
             {
                 _owner.ThrowIfDisposed();
+                SkipDroppedLocked();
+                long remaining = _length - _position;
+                if (remaining <= 0) return 0;
+                int toRead = (int)Math.Min(count, Math.Min(remaining, PageChars));
                 written = _owner.CopySliceLocked(_absStart + _position, buffer.AsSpan(index, toRead));
             }
             _position += written;
@@ -534,11 +626,11 @@ public sealed class CommandOutputCapture : IDisposable
             Span<char> one = stackalloc char[1];
             int n;
             if (_disposed) throw new ObjectDisposedException(nameof(CaptureSliceReader));
-            long remaining = _length - _position;
-            if (remaining <= 0) return -1;
             lock (_owner._lock)
             {
                 _owner.ThrowIfDisposed();
+                SkipDroppedLocked();
+                if (_length - _position <= 0) return -1;
                 n = _owner.CopySliceLocked(_absStart + _position, one);
             }
             if (n == 0) return -1;
@@ -546,16 +638,25 @@ public sealed class CommandOutputCapture : IDisposable
             return one[0];
         }
 
+        // Output appended after the reader opened can push the capture's
+        // oldest segment out; the part of the slice it held is gone, so
+        // reading resumes at the oldest char still held.
+        private void SkipDroppedLocked()
+        {
+            long dropped = _owner.RetainedStartLocked - _absStart;
+            if (_position < dropped) _position = Math.Min(dropped, _length);
+        }
+
         public override int Peek()
         {
             if (_disposed) throw new ObjectDisposedException(nameof(CaptureSliceReader));
-            long remaining = _length - _position;
-            if (remaining <= 0) return -1;
             Span<char> one = stackalloc char[1];
             int n;
             lock (_owner._lock)
             {
                 _owner.ThrowIfDisposed();
+                SkipDroppedLocked();
+                if (_length - _position <= 0) return -1;
                 n = _owner.CopySliceLocked(_absStart + _position, one);
             }
             return n == 0 ? -1 : one[0];

@@ -362,6 +362,25 @@ public static class OutputTruncationHelperTests
             Console.WriteLine("  SKIP: unix-perms (Windows host — %TEMP% is per-user)");
         }
 
+        // Earlier output dropped upstream: the header says so and calls the
+        // file the last part, never the full output.
+        {
+            var fs = new FakeFileSystem();
+            var clock = new FakeClock(DateTimeOffset.UtcNow);
+            var helper = new OutputTruncationHelper(fs, clock, SpillDir);
+            var input = new string('d', 20_000);
+            var result = helper.Process(input, earlierOutputDropped: true);
+            var header = result.DisplayOutput.Split('\n')[0];
+            Assert(result.SpillFilePath != null && header.Contains("earlier output was dropped")
+                && header.Contains("The last 20000 characters are saved to: " + result.SpillFilePath),
+                "dropped: header names the drop and the saved last part");
+            Assert(!result.DisplayOutput.Contains("Full output"), "dropped: never claims the full output");
+
+            var small = helper.Process("tail", earlierOutputDropped: true);
+            Assert(small.DisplayOutput == OutputTruncationHelper.DroppedInlineNote + "\ntail" && small.SpillFilePath == null,
+                "dropped: inline output gets the note");
+        }
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }

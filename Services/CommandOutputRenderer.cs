@@ -96,6 +96,17 @@ internal sealed class CommandOutputRenderer
     public const int MaxCol = 100_000;
 
     /// <summary>
+    /// Most blank cells one render may create to fill gaps that cursor
+    /// moves open (CSI C / G / H past a row's end, ICH). MaxRows and
+    /// MaxCol alone allow 10^10 cells: a few bytes of <c>\e[99999C x\n</c>
+    /// per row pad each row out to 100k cells. Real output pads a few
+    /// columns at a time (ConPTY writes runs of spaces as CSI C), so
+    /// 4M cells (about 64 MB) is far above it. Once spent, a write lands
+    /// at the row's end instead of past a gap.
+    /// </summary>
+    public const int MaxPaddingCells = 4_000_000;
+
+    /// <summary>
     /// Placeholder line emitted in place of an alt-screen session
     /// (vim, less, htop, etc.). Keeping it short and recognisable so
     /// LLM consumers can tell something interactive happened without
@@ -104,6 +115,7 @@ internal sealed class CommandOutputRenderer
     public const string AltScreenPlaceholder = "[interactive screen session]";
 
     private readonly List<Row> _rows = new();
+    private int _paddingBudget = MaxPaddingCells;
     private int _row;
     private int _col;
     private int _savedRow;
@@ -198,6 +210,17 @@ internal sealed class CommandOutputRenderer
 
     /// <summary>True if at least one alt-screen session was observed.</summary>
     public bool VisitedAltScreen => _altEverEntered;
+
+    // Main-buffer rows dropped at the MaxRows cap. The first
+    // _baselineRowCount of them are the screen before the command.
+    private long _droppedMainRows;
+
+    /// <summary>
+    /// True if the command printed more than <see cref="MaxRows"/> rows,
+    /// so its earliest rows were dropped and <see cref="Render"/> holds
+    /// only the last part.
+    /// </summary>
+    public bool DroppedOutputRows => _droppedMainRows > _baselineRowCount;
 
     /// <summary>
     /// Construct an empty renderer (no baseline). Used by the
@@ -534,6 +557,7 @@ internal sealed class CommandOutputRenderer
         {
             // Hit the row cap — drop the oldest row to make room.
             rows.RemoveAt(0);
+            if (!_altActive) _droppedMainRows++;
             newRow = MaxRows - 1;
         }
         else
@@ -595,8 +619,7 @@ internal sealed class CommandOutputRenderer
 
         // Pad with blank cells up to col (only when a cursor move
         // opened a gap past the row's existing tail).
-        bool grew = false;
-        while (cells.Count < CurCol) { cells.Add(new Cell { Ch = ' ' }); grew = true; }
+        if (!PadTo(cells, CurCol)) SetCol(cells.Count);
 
         var prefix = (_altActive ? _altPendingSgr : _pendingSgr);
         if (_altActive) _altPendingSgr = null; else _pendingSgr = null;
@@ -639,7 +662,6 @@ internal sealed class CommandOutputRenderer
         {
             cells.Add(new Cell { Ch = c, SgrPrefix = prefix });
         }
-        _ = grew;
         SetCol(CurCol + 1);
     }
 
@@ -750,9 +772,29 @@ internal sealed class CommandOutputRenderer
     {
         EnsureRow(CurRow);
         var cells = ActiveRows[CurRow].Cells;
-        n = Math.Max(1, n);
-        while (cells.Count < CurCol) cells.Add(new Cell { Ch = ' ' });
-        for (int i = 0; i < n; i++) cells.Insert(CurCol, new Cell { Ch = ' ' });
+        if (!PadTo(cells, CurCol)) SetCol(cells.Count);
+        n = Math.Min(Math.Max(1, n), Math.Min(_paddingBudget, MaxCol - CurCol));
+        if (n <= 0) return;
+        _paddingBudget -= n;
+        cells.InsertRange(CurCol, Enumerable.Repeat(new Cell { Ch = ' ' }, n));
+    }
+
+    /// <summary>
+    /// Append blank cells until the row reaches <paramref name="col"/>,
+    /// within <see cref="MaxPaddingCells"/>. False if the budget ran out
+    /// first; the row then ends short of <paramref name="col"/>.
+    /// </summary>
+    private bool PadTo(List<Cell> cells, int col)
+    {
+        int gap = col - cells.Count;
+        if (gap <= 0) return true;
+        int n = Math.Min(gap, _paddingBudget);
+        if (n > 0)
+        {
+            _paddingBudget -= n;
+            cells.AddRange(Enumerable.Repeat(new Cell { Ch = ' ' }, n));
+        }
+        return n == gap;
     }
 
     private void InsertLines(int n)

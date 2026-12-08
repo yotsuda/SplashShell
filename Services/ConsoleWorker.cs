@@ -3405,7 +3405,8 @@ public class ConsoleWorker
                 snapshot.Capture,
                 snapshot.CommandStart,
                 effectiveEnd,
-                snapshot.VtBaseline);
+                snapshot.VtBaseline,
+                out bool earlierOutputDropped);
 
             // Step 3: deterministic echo stripping for adapters that
             // have no OSC-C marker to anchor the output window start.
@@ -3435,7 +3436,7 @@ public class ConsoleWorker
             // DisplayOutput is `cleaned` verbatim; over threshold the
             // helper wrote the full cleaned content to the public
             // spill directory and returned a head+tail preview.
-            var truncation = _truncationHelper.Process(cleaned);
+            var truncation = _truncationHelper.Process(cleaned, earlierOutputDropped);
 
             // Step 5: bake status line using the display context the
             // tracker captured at registration time, so the cached

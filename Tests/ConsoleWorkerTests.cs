@@ -984,7 +984,7 @@ public class ConsoleWorkerTests
     /// </summary>
     private sealed class ThrowingTruncationHelper : OutputTruncationHelper
     {
-        public override OutputTruncationResult Process(string output)
+        public override OutputTruncationResult Process(string output, bool earlierOutputDropped)
             => throw new InvalidOperationException("synthetic finalize failure");
     }
 

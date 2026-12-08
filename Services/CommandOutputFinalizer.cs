@@ -39,10 +39,31 @@ internal static class CommandOutputFinalizer
         long commandStart,
         long commandEnd,
         VtLiteSnapshot? vtBaseline = null)
+        => Clean(capture, commandStart, commandEnd, vtBaseline, out _);
+
+    /// <summary>
+    /// <see cref="Clean(CommandOutputCapture, long, long, VtLiteSnapshot?)"/>,
+    /// also reporting whether the start of the command's output is missing:
+    /// the capture dropped it (<see cref="CommandOutputCapture.DefaultMaxRetainedChars"/>)
+    /// or the renderer did (<see cref="CommandOutputRenderer.MaxRows"/>).
+    /// </summary>
+    public static string Clean(
+        CommandOutputCapture capture,
+        long commandStart,
+        long commandEnd,
+        VtLiteSnapshot? vtBaseline,
+        out bool earlierOutputDropped)
     {
         ArgumentNullException.ThrowIfNull(capture);
+        earlierOutputDropped = false;
 
         if (commandEnd < commandStart) commandEnd = commandStart;
+        long retainedStart = capture.RetainedStart;
+        if (commandStart < retainedStart && retainedStart < commandEnd)
+        {
+            earlierOutputDropped = true;
+            commandStart = retainedStart;
+        }
         long length = commandEnd - commandStart;
         if (length <= 0) return "";
 
@@ -54,8 +75,8 @@ internal static class CommandOutputFinalizer
         else
         {
             // Stream the slice in page-sized chunks. The StringBuilder
-            // still holds the whole cleaned result, but that's
-            // intentional — this is the pre-truncation path; the
+            // holds the whole window, which the capture bounds to
+            // DefaultMaxRetainedChars plus its hot buffer; the
             // OutputTruncationHelper will immediately spill if the
             // cleaned stream is over threshold, so callers shouldn't
             // rely on us staying under MaxInlineSliceChars here.
@@ -77,7 +98,13 @@ internal static class CommandOutputFinalizer
             raw = sb.ToString();
         }
 
-        return CleanString(raw, vtBaseline);
+        // Output that kept arriving while the slice was read can have
+        // pushed part of it out too.
+        if (capture.RetainedStart > commandStart) earlierOutputDropped = true;
+
+        var cleaned = CleanString(raw, vtBaseline, out bool rowsDropped);
+        earlierOutputDropped |= rowsDropped;
+        return cleaned;
     }
 
     /// <summary>
@@ -96,11 +123,21 @@ internal static class CommandOutputFinalizer
     /// applied to.
     /// </summary>
     public static string CleanString(string raw, VtLiteSnapshot? vtBaseline = null)
+        => CleanString(raw, vtBaseline, out _);
+
+    /// <summary>
+    /// <see cref="CleanString(string, VtLiteSnapshot?)"/>, also reporting
+    /// whether the renderer dropped the earliest rows
+    /// (<see cref="CommandOutputRenderer.MaxRows"/>).
+    /// </summary>
+    public static string CleanString(string raw, VtLiteSnapshot? vtBaseline, out bool rowsDropped)
     {
+        rowsDropped = false;
         if (string.IsNullOrEmpty(raw)) return "";
         var renderer = new CommandOutputRenderer(vtBaseline);
         renderer.Feed(raw.AsSpan());
         var rendered = renderer.Render();
+        rowsDropped = renderer.DroppedOutputRows;
         // Multi-line AI commands run from a generated script, so shells name
         // that script in their diagnostics (`bash: /tmp/splashshell-exec-…sh:
         // line 3: …`, pwsh ConciseView `Get-Item: C:\…\.splashshell-exec-…ps1:5`).
