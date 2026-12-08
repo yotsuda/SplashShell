@@ -195,11 +195,13 @@ public class Program
             return;
         }
 
-        // MCP server options: `--console-launch normal|minimized` (also
-        // `--console-launch=minimized`). Taken out before the check below.
-        if (!TryTakeConsoleLaunch(ref args, out var launchError))
+        // MCP server options, each as `--name value` or `--name=value`:
+        // `--console-launch normal|minimized`, `--tools all|shell`. Taken
+        // out before the check below.
+        if (!TryTakeConsoleLaunch(ref args, out var optionError)
+            || !TryTakeTools(ref args, out var shellToolsOnly, out optionError))
         {
-            Console.Error.WriteLine($"splashshell: {launchError}");
+            Console.Error.WriteLine($"splashshell: {optionError}");
             PrintUsage(Console.Error);
             Environment.Exit(2);
             return;
@@ -235,12 +237,16 @@ public class Program
             .AddSingleton<ConsoleManager>()
             .AddSingleton<ProcessLauncher>();
 
-        builder.Services
+        var mcp = builder.Services
             .AddMcpServer()
             .WithStdioServerTransport()
             .WithTools<ShellTools>()
-            .WithTools<FileTools>()
             .WithTools<AdapterTools>();
+        // `--tools shell`: for hosts that have file tools of their own, the
+        // file tools are not registered at all, so they are neither listed
+        // nor callable (#27).
+        if (!shellToolsOnly) mcp.WithTools<FileTools>();
+        ProcessLauncher.FileToolsAvailable = !shellToolsOnly;
 
         var host = builder.Build();
 
@@ -250,31 +256,56 @@ public class Program
         await host.RunAsync();
     }
 
-    // Remove `--console-launch <mode>` / `--console-launch=<mode>` from args
-    // and apply it. False with an error for a missing or unknown mode.
-    private static bool TryTakeConsoleLaunch(ref string[] args, out string? error)
+    // Remove every `<option> <value>` / `<option>=<value>` from args; the
+    // last value wins. False when the option is absent.
+    private static bool TakeOption(ref string[] args, string option, out string? value)
     {
-        error = null;
-        const string Option = "--console-launch";
+        value = null;
         var rest = new List<string>();
-        string? value = null;
         bool seen = false;
         for (int i = 0; i < args.Length; i++)
         {
             var a = args[i];
-            if (a.Equals(Option, StringComparison.OrdinalIgnoreCase))
+            if (a.Equals(option, StringComparison.OrdinalIgnoreCase))
             {
                 seen = true;
                 value = i + 1 < args.Length ? args[++i] : null;
             }
-            else if (a.StartsWith(Option + "=", StringComparison.OrdinalIgnoreCase))
+            else if (a.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase))
             {
                 seen = true;
-                value = a[(Option.Length + 1)..];
+                value = a[(option.Length + 1)..];
             }
             else rest.Add(a);
         }
-        if (!seen) return true;
+        args = rest.ToArray();
+        return seen;
+    }
+
+    // `--tools all|shell` (#27). False with an error for a missing or
+    // unknown value, so a typo never silently enables the full set.
+    private static bool TryTakeTools(ref string[] args, out bool shellOnly, out string? error)
+    {
+        shellOnly = false;
+        error = null;
+        if (!TakeOption(ref args, "--tools", out var value)) return true;
+        switch (value?.ToLowerInvariant())
+        {
+            case "all": return true;
+            case "shell": shellOnly = true; return true;
+            default:
+                error = $"--tools: expected all or shell, got '{value ?? ""}'.";
+                return false;
+        }
+    }
+
+    // `--console-launch normal|minimized`. False with an error for a missing
+    // or unknown mode.
+    private static bool TryTakeConsoleLaunch(ref string[] args, out string? error)
+    {
+        error = null;
+        const string Option = "--console-launch";
+        if (!TakeOption(ref args, Option, out var value)) return true;
         ProcessLauncher.ConsoleLaunch? mode = value?.ToLowerInvariant() switch
         {
             "normal" => ProcessLauncher.ConsoleLaunch.Normal,
@@ -284,7 +315,6 @@ public class Program
         if (mode is { } m)
         {
             ProcessLauncher.ConsoleLaunchMode = m;
-            args = rest.ToArray();
             return true;
         }
         error = $"{Option}: expected normal or minimized, got '{value ?? ""}'.";
@@ -300,6 +330,9 @@ public class Program
         writer.WriteLine("      --console-launch normal|minimized");
         writer.WriteLine("                       Windows: how console windows open. minimized opens");
         writer.WriteLine("                       them minimized, so they never take the keyboard focus");
+        writer.WriteLine("      --tools all|shell");
+        writer.WriteLine("                       shell leaves out the file tools (read_file, write_file,");
+        writer.WriteLine("                       edit_file, find_files, search_files), for hosts with their own");
         writer.WriteLine("  --console <args>     run as ConPTY console worker (internal use)");
         writer.WriteLine("  --test [--e2e] [--conpty]");
         writer.WriteLine("                       run unit / e2e / ConPTY-minimal tests");

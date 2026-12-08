@@ -7,6 +7,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Added
 
 - **`--console-launch minimized` keeps console windows from taking the keyboard focus (Windows).** A new console could take the focus from the window the user was typing in, so their keystrokes ran in the console: always when Windows Terminal is the default terminal (Windows hands the console to it and drops the no-activate flag), and reported on Windows 10's classic console too. With `--console-launch minimized` in the server's arguments, consoles open as minimized classic console windows that never take the focus; the user opens one from the taskbar. The default (`normal`) is unchanged. ([#25](https://github.com/yotsuda/SplashShell/issues/25))
+- **`--tools shell` leaves out the file tools.** For clients with file tools of their own: only the console tools and `list_shells` are offered (the tool list shrinks from about 14.7 KB to 11.2 KB), and a call to an omitted file tool is refused as an unknown tool. Saved-output headers then point to "your file tools" instead of `search_files` / `read_file`. The default (`all`) is unchanged; an unknown value fails startup. ([#27](https://github.com/yotsuda/SplashShell/issues/27))
 
 ### Fixed
 

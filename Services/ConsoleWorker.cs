@@ -4446,9 +4446,13 @@ public class ConsoleWorker
                 case "--banner" when i + 1 < args.Length: banner = args[++i]; break;
                 case "--reason" when i + 1 < args.Length: reason = args[++i]; break;
                 case "--no-user-input": break; // parsed below
+                case "--no-file-tools": break; // parsed below
             }
         }
         bool noUserInput = args.Contains("--no-user-input");
+        // The proxy runs with `--tools shell`: spill headers must not point
+        // at read_file / search_files.
+        if (args.Contains("--no-file-tools")) OutputTruncationHelper.FileToolsAvailable = false;
 
         if (proxyPid == null || agentId == null || shell == null)
         {

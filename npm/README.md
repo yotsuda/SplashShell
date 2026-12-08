@@ -67,6 +67,17 @@ claude mcp add-json splash -s user '{"command":"npx","args":["-y","splashshell@l
 
 </details>
 
+<details>
+<summary>Leave out the file tools</summary>
+
+If your client has file tools of its own, `--tools shell` leaves out splashshell's (`read_file`, `write_file`, `edit_file`, `find_files`, `search_files`): only the console tools and `list_shells` are offered, and the tool list is about a quarter smaller.
+
+```bash
+claude mcp add-json splash -s user '{"command":"npx","args":["-y","splashshell@latest","--tools","shell"]}'
+```
+
+</details>
+
 ## Why splashshell?
 
 splashshell gives AI a **stateful and visible** REPL session — the same window you can read along with and type into yourself. That combination unlocks workflows other MCP servers can't support: secrets the AI never sees, full PowerShell module ecosystems, real debugger sessions.

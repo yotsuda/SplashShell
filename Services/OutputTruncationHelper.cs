@@ -75,6 +75,11 @@ public class OutputTruncationHelper
     // namespace prefix the MCP client applied (splash / splash-stable /
     // splash-dev / etc.) — the AI resolves that from its tool list.
     private const string InspectHintFormat = "Inspect with splashshell's search_files (pattern=\"<regex>\", path=\"{0}\") or read_file (path=\"{0}\", offset=<line>, limit=<count>).";
+    // The worker of a server started with `--tools shell` has no file tools
+    // to point at (#27): name none.
+    private const string InspectHintNoFileToolsFormat = "Search it for a pattern, or read a range of its lines, with your file tools.";
+    internal static bool FileToolsAvailable { get; set; } = true;
+    private static string InspectHint => FileToolsAvailable ? InspectHintFormat : InspectHintNoFileToolsFormat;
     private const string SaveFailedHeaderFormat = "Output too large ({0} characters). Could not save full output to file.";
     // The same headers when the start of the output was dropped before it
     // got here (CommandOutputCapture.DefaultMaxRetainedChars,
@@ -187,7 +192,7 @@ public class OutputTruncationHelper
         {
             sb.AppendLine(string.Format(
                 earlierOutputDropped ? DroppedOversizeHeaderFormat : OversizeHeaderFormat, output.Length, filePath));
-            sb.AppendLine(string.Format(InspectHintFormat, filePath));
+            sb.AppendLine(string.Format(InspectHint, filePath));
         }
         else
             sb.AppendLine(string.Format(
@@ -268,7 +273,7 @@ public class OutputTruncationHelper
             sb.AppendLine(store.OmittedChars > 0
                 ? string.Format(PartialSavedHeaderFormat, totalChars, savedChars, filePath, store.OmittedChars)
                 : string.Format(OversizeHeaderFormat, totalChars, filePath));
-            sb.AppendLine(string.Format(InspectHintFormat, filePath));
+            sb.AppendLine(string.Format(InspectHint, filePath));
         }
         sb.AppendLine();
         sb.AppendLine(HeadSeparator);

@@ -84,6 +84,12 @@ public class ProcessLauncher
     /// </summary>
     public enum ConsoleLaunch { Normal, Minimized }
 
+    /// <summary>
+    /// False when the proxy runs with <c>--tools shell</c>: workers are told
+    /// (<c>--no-file-tools</c>) so their output headers name no file tool.
+    /// </summary>
+    public static bool FileToolsAvailable { get; set; } = true;
+
     /// <summary>Set from the proxy's <c>--console-launch</c> option.</summary>
     public static ConsoleLaunch ConsoleLaunchMode { get; set; } = ConsoleLaunch.Normal;
 
@@ -109,6 +115,8 @@ public class ProcessLauncher
             args += $" --reason \"{reason.Replace("\"", "\\\"")}\"";
         if (noUserInput)
             args += " --no-user-input";
+        if (!FileToolsAvailable)
+            args += " --no-file-tools";
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -217,7 +225,8 @@ public class ProcessLauncher
         // a value is escaped by closing the quote, adding an escaped ', and
         // reopening: foo'bar -> 'foo'\''bar'. agentId is a GUID and proxyPid
         // is an int, so only shell / cwd realistically need this.
-        return $"{SingleQuote(exePath)} --console --proxy-pid {proxyPid} --agent-id {SingleQuote(agentId)} --shell {SingleQuote(shell)} --cwd {SingleQuote(cwd)}";
+        return $"{SingleQuote(exePath)} --console --proxy-pid {proxyPid} --agent-id {SingleQuote(agentId)} --shell {SingleQuote(shell)} --cwd {SingleQuote(cwd)}"
+            + (FileToolsAvailable ? "" : " --no-file-tools");
     }
 
     private static string SingleQuote(string s) => "'" + s.Replace("'", "'\\''") + "'";
