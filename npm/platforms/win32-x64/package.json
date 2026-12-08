@@ -1,6 +1,6 @@
 {
   "name": "@ytsuda/splashshell-win32-x64",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "Windows x64 binary for splashshell.",
   "license": "MIT",
   "author": "Yoshifumi Tsuda",
