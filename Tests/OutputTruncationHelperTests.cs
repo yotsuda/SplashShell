@@ -362,6 +362,30 @@ public static class OutputTruncationHelperTests
             Console.WriteLine("  SKIP: unix-perms (Windows host — %TEMP% is per-user)");
         }
 
+        // Total size: past the budget the oldest files go first, but never a
+        // live one or one younger than MinAgeForSizeCleanupMinutes.
+        {
+            var now = new DateTimeOffset(2025, 1, 1, 12, 0, 0, TimeSpan.Zero);
+            var fs = new FakeFileSystem();
+            var helper = new OutputTruncationHelper(fs, new FakeClock(now), SpillDir, maxTotalBytes: 100);
+            string F(string n) => Path.Combine(SpillDir, $"splashshell_output_{n}.txt");
+            var body = new string('z', 50);
+            fs.PutFile(F("a"), body, now.AddMinutes(-60));
+            fs.PutFile(F("b"), body, now.AddMinutes(-30));
+            fs.PutFile(F("c"), body, now.AddMinutes(-5));
+            fs.PutFile(F("live"), body, now.AddMinutes(-90));
+            helper.CleanupOldSpillFiles(p => p == F("live"));
+            Assert(!fs.Exists(F("a")) && !fs.Exists(F("b")), "cleanup-size: oldest files deleted until within budget");
+            Assert(fs.Exists(F("c")), "cleanup-size: a file younger than the minimum age is kept");
+            Assert(fs.Exists(F("live")), "cleanup-size: a live file is kept");
+
+            var fs2 = new FakeFileSystem();
+            var helper2 = new OutputTruncationHelper(fs2, new FakeClock(now), SpillDir, maxTotalBytes: 1000);
+            fs2.PutFile(F("x"), body, now.AddMinutes(-60));
+            helper2.CleanupOldSpillFiles(_ => false);
+            Assert(fs2.Exists(F("x")), "cleanup-size: within budget nothing is deleted for size");
+        }
+
         // Earlier output dropped upstream: the header says so and calls the
         // file the last part, never the full output.
         {
@@ -468,6 +492,9 @@ public static class OutputTruncationHelperTests
             if (_files.TryGetValue(path, out var entry)) return entry.Mtime;
             throw new FileNotFoundException(path);
         }
+
+        public long GetFileLength(string path)
+            => _files.TryGetValue(path, out var entry) ? entry.Contents.Length : throw new FileNotFoundException(path);
 
         public void DeleteFile(string path) => _files.TryRemove(path, out _);
 

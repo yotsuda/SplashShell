@@ -1050,6 +1050,8 @@ public class ConsoleWorkerTests
             if (_files.TryGetValue(path, out var entry)) return entry.Mtime;
             throw new FileNotFoundException(path);
         }
+        public long GetFileLength(string path)
+            => _files.TryGetValue(path, out var entry) ? entry.Contents.Length : throw new FileNotFoundException(path);
         public void DeleteFile(string path) => _files.Remove(path);
 
         public void PutFile(string path, string contents, DateTimeOffset mtime)

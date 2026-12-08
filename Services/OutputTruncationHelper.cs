@@ -48,6 +48,15 @@ public class OutputTruncationHelper
     // as still leased by an undrained cache entry.
     internal const int MaxFileAgeMinutes = 120;
 
+    // Total size the spill directory may hold. Past it the oldest files go
+    // first, so a burst of large outputs can't fill the disk inside the
+    // age window. Only files older than MinAgeForSizeCleanupMinutes are
+    // deleted for size: every console's worker shares the directory but
+    // knows only its own leases, and an undrained result is normally
+    // picked up within seconds.
+    internal const long MaxTotalSpillBytes = 512L * 1024 * 1024;
+    internal const int MinAgeForSizeCleanupMinutes = 10;
+
     // Shared prefix for spill files. The cleanup pass matches on this
     // prefix so unrelated files a user drops in the folder survive.
     internal const string SpillFilePrefix = "splashshell_output_";
@@ -113,11 +122,21 @@ public class OutputTruncationHelper
     /// abstraction's temp root.
     /// </summary>
     public OutputTruncationHelper(IOutputSpillFileSystem fs, IClock clock, string? directory)
+        : this(fs, clock, directory, MaxTotalSpillBytes) { }
+
+    /// <summary>
+    /// Testing constructor with a total-size budget for the spill directory
+    /// other than <see cref="MaxTotalSpillBytes"/>.
+    /// </summary>
+    public OutputTruncationHelper(IOutputSpillFileSystem fs, IClock clock, string? directory, long maxTotalBytes)
     {
         _fs = fs ?? throw new ArgumentNullException(nameof(fs));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _directory = directory ?? Path.Combine(_fs.GetTempPath(), OutputDirectoryName);
+        _maxTotalBytes = maxTotalBytes;
     }
+
+    private readonly long _maxTotalBytes;
 
     /// <summary>
     /// Decides whether the cleaned finalized <paramref name="output"/>
@@ -263,7 +282,9 @@ public class OutputTruncationHelper
 
     /// <summary>
     /// Deletes <c>splashshell_output_*.txt</c> files older than
-    /// <see cref="MaxFileAgeMinutes"/>, except for any path for which
+    /// <see cref="MaxFileAgeMinutes"/>, then, while the directory holds more
+    /// than <see cref="MaxTotalSpillBytes"/>, the oldest of those older than
+    /// <see cref="MinAgeForSizeCleanupMinutes"/> — never a path for which
     /// <paramref name="isLive"/> returns true. The worker passes a
     /// predicate backed by its undrained-cache lease set so spill files
     /// that a pending <c>wait_for_completion</c> still needs survive
@@ -280,16 +301,28 @@ public class OutputTruncationHelper
                 return;
 
             var cutoff = _clock.UtcNow.AddMinutes(-MaxFileAgeMinutes);
+            var sizeCutoff = _clock.UtcNow.AddMinutes(-MinAgeForSizeCleanupMinutes);
+            long total = 0;
+            var sizeCandidates = new List<(string Path, DateTimeOffset Mtime, long Length)>();
 
-            foreach (var file in _fs.EnumerateFiles(_directory, SpillFileGlob))
+            foreach (var file in _fs.EnumerateFiles(_directory, SpillFileGlob).ToList())
             {
-                if (isLive(file))
-                    continue;
-
                 try
                 {
-                    if (_fs.GetLastWriteTimeUtc(file) < cutoff)
+                    long length = _fs.GetFileLength(file);
+                    if (isLive(file))
+                    {
+                        total += length;
+                        continue;
+                    }
+                    var mtime = _fs.GetLastWriteTimeUtc(file);
+                    if (mtime < cutoff)
+                    {
                         _fs.DeleteFile(file);
+                        continue;
+                    }
+                    total += length;
+                    if (mtime < sizeCutoff) sizeCandidates.Add((file, mtime, length));
                 }
                 catch (IOException)
                 {
@@ -300,6 +333,19 @@ public class OutputTruncationHelper
                 {
                     // Transient ACL contention on Windows — same rationale.
                 }
+            }
+
+            // Over the total budget: delete the oldest eligible files.
+            foreach (var (path, _, length) in sizeCandidates.OrderBy(c => c.Mtime))
+            {
+                if (total <= _maxTotalBytes) break;
+                try
+                {
+                    _fs.DeleteFile(path);
+                    total -= length;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
         catch
@@ -414,6 +460,7 @@ public interface IOutputSpillFileSystem
     TextWriter CreateText(string path);
     IEnumerable<string> EnumerateFiles(string directory, string searchPattern);
     DateTimeOffset GetLastWriteTimeUtc(string path);
+    long GetFileLength(string path);
     void DeleteFile(string path);
 }
 
@@ -527,6 +574,8 @@ internal sealed class DefaultFileSystem : IOutputSpillFileSystem
 
     public DateTimeOffset GetLastWriteTimeUtc(string path)
         => new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
+
+    public long GetFileLength(string path) => new FileInfo(path).Length;
 
     public void DeleteFile(string path) => File.Delete(path);
 
