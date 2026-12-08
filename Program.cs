@@ -172,6 +172,7 @@ public class Program
             Tests.OutputTruncationHelperTests.Run();
             Tests.CommandOutputCaptureTests.Run();
             Tests.CommandOutputRendererTests.Run();
+            Tests.RenderedOutputTests.Run();
             Tests.CommandOutputFinalizerTests.Run();
             Tests.FileToolsTests.Run();
             Tests.ShellToolsTests.Run();

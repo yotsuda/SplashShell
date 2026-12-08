@@ -106,7 +106,22 @@ public class CommandTracker
         {
             if (_isAiCommand) _capturedBaselineSnapshot = snapshot;
             _fallbackBaselineWanted = false;
+            StartRenderingIfReady();
         }
+    }
+
+    // Once the command window's start and the baseline are both known,
+    // render the window as it arrives, so output of any length ends up in
+    // a RenderedOutputStore instead of only the capture's bounded tail.
+    // OSC C adapters: the worker sets the baseline right before OSC C,
+    // which marks the start. Others: the start is forced to 0 at
+    // registration and the read loop sets the baseline later.
+    // Caller holds _lock.
+    private void StartRenderingIfReady()
+    {
+        if (!_isAiCommand || _capture is null || _capturedBaselineSnapshot is null) return;
+        if (_capture.CommandWindow.Start is null) return;
+        _capture.StartRendering(new CommandOutputRenderer(_capturedBaselineSnapshot, new RenderedOutputStore()));
     }
 
     // Set by SkipCommandStartMarker: the command has no OSC C, so no
@@ -600,6 +615,7 @@ public class CommandTracker
                     // finalize noise. Record the position so the finalizer
                     // knows where the real command output begins.
                     _capture?.MarkCommandStart();
+                    StartRenderingIfReady();
                     break;
 
                 case OscParser.OscEventType.CommandFinished:
@@ -685,6 +701,8 @@ public class CommandTracker
                         // PROMPT) never leak prompt chars into the
                         // command's cleaned output.
                         _promptStartOffset = _capture?.Length;
+                        // What follows OSC A is the prompt, not output.
+                        _capture?.StopRendering();
                         emit = BuildAndReleaseSnapshot(window.Start.Value, window.End.Value, out timeoutToDispose);
                     }
                     break;

@@ -3413,42 +3413,72 @@ public class ConsoleWorker
             var effectiveEnd = Math.Min(
                 Math.Max(snapshot.CommandEnd, snapshot.Capture.Length),
                 cutoff);
-            var cleaned = CommandOutputFinalizer.Clean(
-                snapshot.Capture,
-                snapshot.CommandStart,
-                effectiveEnd,
-                snapshot.VtBaseline,
-                out bool earlierOutputDropped);
 
-            // Step 3: deterministic echo stripping for adapters that
-            // have no OSC-C marker to anchor the output window start.
+            // Step 3 (below): deterministic echo stripping for adapters
+            // that have no OSC-C marker to anchor the output window start.
             // fuzzy_byte_match additionally swallows a leading prompt
             // redraw for linenoise-style REPLs (duckdb etc.) whose echo
             // opens with "<prompt><input>" rather than just "<input>";
             // it routes through StripCmdInputEcho so the ANSI-skip and
             // adapter-prompt matcher apply.
-            if (snapshot.InputEchoStrategy == "deterministic_byte_match")
+            string StripEcho(string text)
             {
-                cleaned = EchoStripper.Strip(
-                    cleaned,
-                    snapshot.PtyPayloadBaseline,
-                    snapshot.InputEchoLineEnding);
-            }
-            else if (snapshot.InputEchoStrategy == "fuzzy_byte_match")
-            {
-                var echoExpected = snapshot.PtyPayloadBaseline;
-                var lineEnding = snapshot.InputEchoLineEnding;
-                if (lineEnding.Length > 0 && echoExpected.EndsWith(lineEnding))
-                    echoExpected = echoExpected[..^lineEnding.Length];
-                var promptRedrawMatcher = BuildPromptRedrawMatcher(_adapter?.Prompt?.Primary);
-                cleaned = StripCmdInputEcho(cleaned, echoExpected, promptRedrawMatcher);
+                if (snapshot.InputEchoStrategy == "deterministic_byte_match")
+                    return EchoStripper.Strip(text, snapshot.PtyPayloadBaseline, snapshot.InputEchoLineEnding);
+                if (snapshot.InputEchoStrategy == "fuzzy_byte_match")
+                {
+                    var echoExpected = snapshot.PtyPayloadBaseline;
+                    var lineEnding = snapshot.InputEchoLineEnding;
+                    if (lineEnding.Length > 0 && echoExpected.EndsWith(lineEnding))
+                        echoExpected = echoExpected[..^lineEnding.Length];
+                    var promptRedrawMatcher = BuildPromptRedrawMatcher(_adapter?.Prompt?.Primary);
+                    return StripCmdInputEcho(text, echoExpected, promptRedrawMatcher);
+                }
+                return text;
             }
 
-            // Step 4: truncation / spill creation. Under threshold the
-            // DisplayOutput is `cleaned` verbatim; over threshold the
-            // helper wrote the full cleaned content to the public
-            // spill directory and returned a head+tail preview.
-            var truncation = _truncationHelper.Process(cleaned, earlierOutputDropped);
+            // The tracker renders the command window while it arrives
+            // (CommandTracker.StartRenderingIfReady), so the renderer has
+            // seen all of it, however long. Without one (no baseline ever
+            // arrived) the captured window is rendered here instead; the
+            // capture keeps only its bounded tail.
+            OutputTruncationResult truncation;
+            var renderer = snapshot.Capture.TakeRenderer();
+            if (renderer?.Sink is RenderedOutputStore store)
+            {
+                using (store)
+                {
+                    renderer.Flush();
+                    if (!store.Spilled)
+                    {
+                        var cleaned = StripEcho(CommandOutputFinalizer.PostProcess(store.Text));
+                        // Step 4: truncation / spill creation. Under
+                        // threshold the DisplayOutput is `cleaned` verbatim;
+                        // over it the helper writes the cleaned content to
+                        // the public spill directory and returns a preview.
+                        truncation = _truncationHelper.Process(cleaned, renderer.DroppedOutputRows);
+                    }
+                    else
+                    {
+                        // Too long to hold as one string: the helper writes
+                        // the transformed head, the store's body and its last
+                        // line to the spill file.
+                        truncation = _truncationHelper.ProcessStreamed(
+                            store, head => StripEcho(CommandOutputFinalizer.PostProcessHead(head)));
+                    }
+                }
+            }
+            else
+            {
+                var cleaned = CommandOutputFinalizer.Clean(
+                    snapshot.Capture,
+                    snapshot.CommandStart,
+                    effectiveEnd,
+                    snapshot.VtBaseline,
+                    out bool earlierOutputDropped);
+                cleaned = StripEcho(cleaned);
+                truncation = _truncationHelper.Process(cleaned, earlierOutputDropped);
+            }
 
             // Step 5: bake status line using the display context the
             // tracker captured at registration time, so the cached

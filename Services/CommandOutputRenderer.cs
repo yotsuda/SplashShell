@@ -110,10 +110,24 @@ internal sealed class CommandOutputRenderer
     private int _savedRow;
     private int _savedCol;
 
-    // Rows that scrolled off the top of the main screen, oldest first.
-    private readonly List<ScrolledLine> _scrollback = new();
-    private bool _droppedRows;
+    // Where finished logical lines go: rows that scroll off the top as
+    // they leave, the screen's rows at Flush.
+    private readonly IRenderedLineSink _sink;
     private long _droppedUnboundedRows;
+    private bool _flushed;
+
+    // Logical-line assembly. A row's line ends only once the row after it
+    // is known not to continue it, so the last row seen waits in _pendRow.
+    private RowText? _pendRow;
+    private readonly StringBuilder _lineBuf = new();
+    private bool _lineBlank = true;
+    private bool _sawLine;          // a non-blank line went to the sink
+    private readonly List<string> _heldBlankLines = new(); // blank lines waiting for a non-blank one
+
+    // Input split mid-sequence (an escape, a surrogate pair) at the end of
+    // one Feed, completed by the next.
+    private const int PendingMaxChars = 16 * 1024;
+    private string? _pendingInput;
 
     private int _paddingBudget = MaxPaddingCells;
 
@@ -154,7 +168,10 @@ internal sealed class CommandOutputRenderer
     /// so its earliest rows were dropped and <see cref="Render"/> holds
     /// only the last part.
     /// </summary>
-    public bool DroppedOutputRows => _droppedRows || _droppedUnboundedRows > _baselineRowCount;
+    public bool DroppedOutputRows => _sink.DroppedLines || _droppedUnboundedRows > _baselineRowCount;
+
+    /// <summary>The sink this renderer writes finished lines to.</summary>
+    public IRenderedLineSink Sink => _sink;
 
     /// <summary>
     /// Construct an empty renderer (no snapshot): unknown screen size.
@@ -164,13 +181,20 @@ internal sealed class CommandOutputRenderer
     public CommandOutputRenderer() : this(null) { }
 
     /// <summary>
+    /// Renderer that collects its lines in memory; <see cref="Render"/>
+    /// returns them.
+    /// </summary>
+    public CommandOutputRenderer(VtLiteSnapshot? baseline) : this(baseline, new StringLineSink()) { }
+
+    /// <summary>
     /// Construct a renderer initialised from a <see cref="VtLiteState"/>
     /// snapshot: the screen's size, content, cursor, scroll region and SGR
     /// state, so the first byte fed to <see cref="Feed"/> sees exactly the
     /// screen ConPTY had when the command started.
     /// </summary>
-    public CommandOutputRenderer(VtLiteSnapshot? baseline)
+    public CommandOutputRenderer(VtLiteSnapshot? baseline, IRenderedLineSink sink)
     {
+        _sink = sink ?? throw new ArgumentNullException(nameof(sink));
         if (baseline is null || baseline.Rows <= 0 || baseline.Cols <= 0)
         {
             _bounded = false;
@@ -257,6 +281,28 @@ internal sealed class CommandOutputRenderer
     /// </summary>
     public void Feed(ReadOnlySpan<char> text)
     {
+        if (_flushed) return;
+        if (_pendingInput != null)
+        {
+            var combined = string.Concat(_pendingInput.AsSpan(), text);
+            _pendingInput = null;
+            FeedCore(combined.AsSpan());
+        }
+        else
+        {
+            FeedCore(text);
+        }
+    }
+
+    // Keep an incomplete sequence at the end of the input for the next Feed.
+    private void HoldIncomplete(ReadOnlySpan<char> tail)
+    {
+        // A runaway unterminated sequence is dropped rather than held.
+        if (tail.Length <= PendingMaxChars) _pendingInput = tail.ToString();
+    }
+
+    private void FeedCore(ReadOnlySpan<char> text)
+    {
         int i = 0;
         while (i < text.Length)
         {
@@ -282,9 +328,15 @@ internal sealed class CommandOutputRenderer
                 CurCol = Math.Min(((CurCol / 8) + 1) * 8, _cols - 1);
                 i++;
             }
-            else if (c == '\x1b') { i = ParseEscape(text, i); }
+            else if (c == '\x1b')
+            {
+                int next = ParseEscape(text, i);
+                if (next < 0) { HoldIncomplete(text[i..]); return; }
+                i = next;
+            }
             else if (c < ' ' || c == '\x7f') { i++; /* drop other C0 / DEL */ }
-            else if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            else if (char.IsHighSurrogate(c) && i + 1 == text.Length) { HoldIncomplete(text[i..]); return; }
+            else if (char.IsHighSurrogate(c) && char.IsLowSurrogate(text[i + 1]))
             {
                 int cp = char.ConvertToUtf32(c, text[i + 1]);
                 Print(c, new string(text.Slice(i, 2)), TerminalWidth.Of(cp));
@@ -302,92 +354,129 @@ internal sealed class CommandOutputRenderer
     }
 
     /// <summary>
-    /// Render the command-emitted output: scrolled-off rows and screen rows
+    /// Finish the output and return it: scrolled-off rows and screen rows
     /// the command changed, as logical lines (continuation rows joined).
     /// Pre-command baseline rows the command did not change are skipped.
     /// pwsh continuation-prompt lines ("&gt;&gt;", "&gt;&gt; ...") are dropped
-    /// as line-editor noise.
+    /// as line-editor noise. Returns "" when the lines went to a sink other
+    /// than the in-memory one; read them from that sink instead.
     /// </summary>
     public string Render()
     {
-        // Flush an SGR still pending at end of input (`'HELLO'\r\n\e[m`)
-        // so the reset isn't lost.
+        Flush();
+        return _sink is StringLineSink s ? s.Text : "";
+    }
+
+    /// <summary>
+    /// Finish the output: send the screen's changed rows (and the line still
+    /// being assembled) to the sink. Further input is ignored. Idempotent.
+    /// </summary>
+    public void Flush()
+    {
+        if (_flushed) return;
+        _flushed = true;
+        _pendingInput = null;   // an escape cut off at the very end is dropped
+
+        // An SGR still pending at end of input (`'HELLO'\r\n\e[m`) must
+        // not be lost.
         FlushPendingSgrAsTrailing();
 
-        // Every row in order: scrollback, then the main screen. Text is
-        // null for an unchanged baseline row (not output).
-        var rows = new List<RenderRowInfo>(_scrollback.Count + _screen.Count);
-        foreach (var line in _scrollback)
-            rows.Add(new RenderRowInfo(line.Full, line.Trimmed, line.ContinuedFromAbove, line.Blank, line.EndsWithPad, line.StartsWide));
-        foreach (var row in _screen)
+        if (_altEverEntered && !_sawLine)
         {
-            if (!RowDiffersFromBaseline(row))
-            {
-                rows.Add(new RenderRowInfo(null, null, row.ContinuedFromAbove, true, false, false));
-                continue;
-            }
-            var full = RenderRow(row, trim: false);
-            var trimmed = RenderRow(row, trim: true);
-            rows.Add(new RenderRowInfo(full, trimmed, row.ContinuedFromAbove, trimmed.Length == 0 || IsBlank(row),
-                EndsWithPad(row), StartsWide(row)));
+            // The alt-entry point isn't tracked; with nothing output yet
+            // the placeholder goes first, otherwise before the screen.
+            EmitLine(AltScreenPlaceholder, blank: false);
+        }
+        else if (_altEverEntered)
+        {
+            FinishPendingLine();
+            EmitLine(AltScreenPlaceholder, blank: false);
         }
 
-        var emit = new List<int>();
-        for (int r = 0; r < rows.Count; r++)
-            if (rows[r].Full != null) emit.Add(r);
-
-        // Trim blank rows at both ends: an over-extended cursor at the
-        // end, the blank line bash's enter-key leaves at the start.
-        while (emit.Count > 0 && rows[emit[^1]].Blank) emit.RemoveAt(emit.Count - 1);
-        int first = 0;
-        while (first < emit.Count && rows[emit[first]].Blank) first++;
-
-        if (first >= emit.Count && !_altEverEntered) return "";
-
-        var sb = new StringBuilder();
-        bool anyLine = false;
-        if (_altEverEntered)
-        {
-            // Placed first: the exact alt-entry point isn't tracked, and
-            // useful output both before and after a vim session in one
-            // command is rare.
-            sb.Append(AltScreenPlaceholder);
-            anyLine = true;
-        }
-
-        var lineBuf = new StringBuilder();
-        for (int k = first; k < emit.Count; k++)
-        {
-            int r = emit[k];
-            var info = rows[r];
-            // Join this row onto the logical line in progress when it
-            // continues the row just before it.
-            bool continues = k > first && info.ContinuedFromAbove && emit[k - 1] == r - 1;
-            if (!continues && k > first)
-                anyLine |= FlushLogicalLine(sb, lineBuf, anyLine);
-            bool endsLine = k + 1 >= emit.Count
-                || emit[k + 1] != r + 1
-                || !rows[r + 1].ContinuedFromAbove;
-            if (endsLine) lineBuf.Append(info.Trimmed);
-            else if (info.EndsWithPad && rows[r + 1].StartsWide) lineBuf.Append(info.Full.AsSpan(0, info.Full!.Length - 1));
-            else lineBuf.Append(info.Full);
-        }
-        if (first < emit.Count) FlushLogicalLine(sb, lineBuf, anyLine);
-
-        return sb.ToString();
+        foreach (var row in _screen) ProcessRow(MakeRowText(row));
+        FinishPendingLine();
+        // Blank lines still held are trailing: dropped.
+        _heldBlankLines.Clear();
     }
 
-    // Append the logical line in lineBuf to sb (dropping pwsh continuation
-    // prompts) and clear lineBuf. Returns true if a line was appended.
-    private static bool FlushLogicalLine(StringBuilder sb, StringBuilder lineBuf, bool anyLine)
+    // Text of one row, for logical-line assembly. Full is null for a
+    // baseline row the command did not change (not output).
+    private RowText MakeRowText(Row row)
     {
-        var line = lineBuf.ToString();
-        lineBuf.Clear();
-        if (line == ">>" || line.StartsWith(">> ", StringComparison.Ordinal)) return false;
-        if (anyLine) sb.Append('\n');
-        sb.Append(line);
-        return true;
+        if (!RowDiffersFromBaseline(row))
+            return new RowText(null, null, row.ContinuedFromAbove, true, false, false);
+        var full = RenderRow(row, trim: false);
+        var trimmed = RenderRow(row, trim: true);
+        return new RowText(full, trimmed == full ? full : trimmed, row.ContinuedFromAbove,
+            trimmed.Length == 0 || IsBlank(row), EndsWithPad(row), StartsWide(row));
     }
+
+    // Next row in output order. Decides how the pending row ends: joined
+    // to this one (it continues the pending row) or as the end of a line.
+    private void ProcessRow(RowText row)
+    {
+        if (row.Full == null)
+        {
+            FinishPendingLine();
+            return;
+        }
+        if (_pendRow is { } pend)
+        {
+            if (row.ContinuedFromAbove)
+            {
+                // A wide character that couldn't start in the pending row's
+                // last column left a padding blank there.
+                if (pend.EndsWithPad && row.StartsWide) _lineBuf.Append(pend.Full.AsSpan(0, pend.Full!.Length - 1));
+                else _lineBuf.Append(pend.Full);
+                _lineBlank &= pend.Blank;
+            }
+            else
+            {
+                FinishPendingLine();
+            }
+        }
+        _pendRow = row;
+    }
+
+    // End the logical line in progress with the pending row (trimmed).
+    private void FinishPendingLine()
+    {
+        if (_pendRow is not { } pend) return;
+        _pendRow = null;
+        _lineBuf.Append(pend.Trimmed);
+        _lineBlank &= pend.Blank;
+        var line = _lineBuf.ToString();
+        bool blank = _lineBlank;
+        _lineBuf.Clear();
+        _lineBlank = true;
+        if (line == ">>" || line.StartsWith(">> ", StringComparison.Ordinal)) return;
+        EmitLine(line, blank);
+    }
+
+    // Blank lines at the start are dropped (bash's enter-key leaves one);
+    // blank lines are held until a non-blank one follows, so the ones at
+    // the end are dropped by Flush.
+    private void EmitLine(string line, bool blank)
+    {
+        if (blank)
+        {
+            if (!_sawLine) return;
+            _heldBlankLines.Add(line);
+            // A huge run of blank lines isn't kept in memory to see whether
+            // it trails: past this many, they go out.
+            if (_heldBlankLines.Count >= 10_000)
+            {
+                foreach (var held in _heldBlankLines) _sink.Append(held);
+                _heldBlankLines.Clear();
+            }
+            return;
+        }
+        foreach (var held in _heldBlankLines) _sink.Append(held);
+        _heldBlankLines.Clear();
+        _sink.Append(line);
+        _sawLine = true;
+    }
+
 
     // ---- internals ----
 
@@ -418,8 +507,7 @@ internal sealed class CommandOutputRenderer
     // such a row continues onto one that starts wide, the blank is the
     // padding a wide character leaves when it can't start in the last
     // column (ConPTY writes a space there), not text.
-    private readonly record struct ScrolledLine(string? Full, string? Trimmed, bool ContinuedFromAbove, bool Blank, bool EndsWithPad, bool StartsWide);
-    private readonly record struct RenderRowInfo(string? Full, string? Trimmed, bool ContinuedFromAbove, bool Blank, bool EndsWithPad, bool StartsWide);
+    private readonly record struct RowText(string? Full, string? Trimmed, bool ContinuedFromAbove, bool Blank, bool EndsWithPad, bool StartsWide);
 
     private bool EndsWithPad(Row r)
     {
@@ -606,27 +694,8 @@ internal sealed class CommandOutputRenderer
         rows.Insert(_scrollTop, new Row());
     }
 
-    private void PushScrollback(Row row)
-    {
-        if (RowDiffersFromBaseline(row))
-        {
-            var full = RenderRow(row, trim: false);
-            var trimmed = RenderRow(row, trim: true);
-            _scrollback.Add(new ScrolledLine(full, trimmed == full ? full : trimmed, row.ContinuedFromAbove,
-                trimmed.Length == 0 || IsBlank(row), EndsWithPad(row), StartsWide(row)));
-        }
-        else
-        {
-            _scrollback.Add(new ScrolledLine(null, null, row.ContinuedFromAbove, true, false, false));
-        }
-
-        if (_scrollback.Count + _height > MaxRows)
-        {
-            // Drop a tenth at once so dropping stays cheap per line.
-            _scrollback.RemoveRange(0, Math.Max(1, MaxRows / 10));
-            _droppedRows = true;
-        }
-    }
+    // The top row left the screen for good: its line can be assembled now.
+    private void PushScrollback(Row row) => ProcessRow(MakeRowText(row));
 
     // Auto-wrap: the pending wrap fires on the next printable character.
     private void Wrap()
@@ -777,17 +846,15 @@ internal sealed class CommandOutputRenderer
     }
 
     // The screen is empty but output scrolled off: the SGR belongs after
-    // the last scrolled-off line with text.
+    // the last line with text, which may still be being assembled.
     private bool AttachToScrollback(string sgr)
     {
-        for (int i = _scrollback.Count - 1; i >= 0; i--)
+        if (_pendRow is { } pend)
         {
-            var line = _scrollback[i];
-            if (line.Full == null) continue;
-            _scrollback[i] = line with { Full = line.Full + sgr, Trimmed = line.Trimmed + sgr, Blank = false };
+            _pendRow = pend with { Full = pend.Full + sgr, Trimmed = pend.Trimmed + sgr, Blank = false };
             return true;
         }
-        return false;
+        return _sink.AppendToLastLine(sgr);
     }
 
     private void EraseLine(int mode)
@@ -997,8 +1064,9 @@ internal sealed class CommandOutputRenderer
 
     private int ParseEscape(ReadOnlySpan<char> input, int start)
     {
+        // Returns -1 when the sequence continues past the end of the input.
         int i = start + 1;
-        if (i >= input.Length) return input.Length;
+        if (i >= input.Length) return -1;
 
         char next = input[i];
         if (next == '[')
@@ -1008,7 +1076,7 @@ internal sealed class CommandOutputRenderer
             while (j < input.Length && input[j] >= 0x30 && input[j] <= 0x3f) j++;
             var paramsSpan = j > paramStart ? input.Slice(paramStart, j - paramStart) : ReadOnlySpan<char>.Empty;
             while (j < input.Length && input[j] >= 0x20 && input[j] <= 0x2f) j++;
-            if (j >= input.Length) return input.Length;
+            if (j >= input.Length) return -1;
             char final = input[j];
             ApplyCsi(paramsSpan, final, input, start, j);
             return j + 1;
@@ -1025,7 +1093,7 @@ internal sealed class CommandOutputRenderer
                 if (input[j] == '\x1b' && j + 1 < input.Length && input[j + 1] == '\\') { payloadEnd = j; terminatorLen = 2; break; }
                 j++;
             }
-            if (payloadEnd < 0) return j; // unterminated — consume what we've seen
+            if (payloadEnd < 0) return -1; // terminator not here yet
 
             // OSC 8 hyperlink: `8 ; <params> ; <URI>`. A non-empty URI opens
             // a link, an empty one closes it; on close the URI is written as
@@ -1046,13 +1114,13 @@ internal sealed class CommandOutputRenderer
                     {
                         var url = _pendingHyperlinkUrl;
                         _pendingHyperlinkUrl = null;
-                        Feed("<" + url + ">");
+                        FeedCore(("<" + url + ">").AsSpan());
                     }
                 }
             }
             return payloadEnd + terminatorLen;
         }
-        if (next == '(' || next == ')') return Math.Min(i + 2, input.Length);
+        if (next == '(' || next == ')') return i + 1 < input.Length ? i + 2 : -1;
         if (next == '7') { SaveCursor(); return i + 1; }
         if (next == '8') { RestoreCursor(); return i + 1; }
         if (next == 'D') { LineFeed(carriageReturn: false); return i + 1; }   // IND

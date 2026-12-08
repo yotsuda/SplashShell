@@ -1028,6 +1028,8 @@ public class ConsoleWorkerTests
         {
             _files[path] = (contents, DateTimeOffset.UtcNow);
         }
+        public TextWriter CreateText(string path)
+            => new OutputTruncationHelperTests.OnDisposeWriter(s => _files[path] = (s, DateTimeOffset.UtcNow));
         public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
         {
             var star = searchPattern.IndexOf('*');

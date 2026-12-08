@@ -2,6 +2,12 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **The saved output file holds the whole output, however long.** Past 100k lines (and, since v0.15.2, past 8M characters) only the last part was kept. Output is now rendered while the command runs: lines that scroll off the screen are final and go straight to the saved file (through a private scratch file past the first 1M characters), so a 300,000-line or 10M-character output is saved in full under `Full output saved to`. The file is capped at about 32M characters; past that the header says how much was not saved, and the preview still shows the end. ([#16](https://github.com/yotsuda/SplashShell/issues/16))
+
 ## [0.15.2] - 2026-12-08
 
 ### Fixed

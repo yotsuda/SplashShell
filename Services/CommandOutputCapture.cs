@@ -83,9 +83,10 @@ public sealed class CommandOutputCapture : IDisposable
     /// this size, and when the newer one fills, the older one is deleted.
     /// So the scratch never holds more than this many chars (UTF-16: twice
     /// as many bytes) and the finalizer never reads more than this plus
-    /// the hot buffer. The tail is what survives because the renderer
-    /// keeps only the last <see cref="CommandOutputRenderer.MaxRows"/>
-    /// rows anyway; 8M chars covers 100k rows of 80 chars.
+    /// the hot buffer. A command's full output does not depend on this:
+    /// the tracker renders the window while it arrives (StartRendering),
+    /// into a <see cref="RenderedOutputStore"/>. The capture's tail serves
+    /// the timeout snapshot and the fallback when no renderer started.
     /// </summary>
     public const long DefaultMaxRetainedChars = 8L * 1024 * 1024;
 
@@ -121,6 +122,11 @@ public sealed class CommandOutputCapture : IDisposable
     private string? _prevPath;
     private long _prevBase;
     private bool _disposed;
+
+    // Renderer fed with the command window as it arrives (see
+    // StartRendering). Fed under _lock, so TakeRenderer never races Feed.
+    private CommandOutputRenderer? _renderer;
+    private bool _rendering;
 
     public CommandOutputCapture()
         : this(DefaultCaptureScratchStore.Instance, DefaultHotBufferChars, DefaultSnapshotCharCap)
@@ -252,6 +258,7 @@ public sealed class CommandOutputCapture : IDisposable
         lock (_lock)
         {
             ThrowIfDisposed();
+            if (_rendering) _renderer!.Feed(text);
 
             // If this one append alone is larger than the hot buffer,
             // everything except its last _hotBufferChars can go
@@ -292,6 +299,59 @@ public sealed class CommandOutputCapture : IDisposable
             text.CopyTo(_hot.AsSpan(_hotLen));
             _hotLen += text.Length;
             _totalChars += text.Length;
+        }
+    }
+
+    /// <summary>
+    /// Start feeding <paramref name="renderer"/> with the command window as
+    /// output arrives: first the part already captured since the command
+    /// start, then every append, until <see cref="StopRendering"/>. The
+    /// renderer then holds the whole rendered output however long it is,
+    /// while this capture keeps only its bounded tail. No-op before the
+    /// command start is known, or when a renderer is already attached.
+    /// </summary>
+    internal void StartRendering(CommandOutputRenderer renderer)
+    {
+        ArgumentNullException.ThrowIfNull(renderer);
+        lock (_lock)
+        {
+            ThrowIfDisposed();
+            if (_renderer != null || _commandStart < 0) return;
+            _renderer = renderer;
+            _rendering = true;
+            long from = Math.Max(_commandStart, RetainedStartLocked);
+            var buf = new char[8 * 1024];
+            while (from < _totalChars)
+            {
+                int n = CopySliceLocked(from, buf.AsSpan(0, (int)Math.Min(buf.Length, _totalChars - from)));
+                if (n <= 0) break;
+                renderer.Feed(buf.AsSpan(0, n));
+                from += n;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stop feeding the renderer: the prompt has started, and what follows
+    /// is not command output.
+    /// </summary>
+    public void StopRendering()
+    {
+        lock (_lock) _rendering = false;
+    }
+
+    /// <summary>
+    /// Stop feeding and hand over the renderer, or null if none was
+    /// attached (the finalizer then renders the captured window instead).
+    /// </summary>
+    internal CommandOutputRenderer? TakeRenderer()
+    {
+        lock (_lock)
+        {
+            _rendering = false;
+            var r = _renderer;
+            _renderer = null;
+            return r;
         }
     }
 
@@ -410,6 +470,11 @@ public sealed class CommandOutputCapture : IDisposable
 
             DropSegment(_scratchStream, _scratchPath);
             DropSegment(_prevStream, _prevPath);
+            // A renderer nobody took (the command was abandoned) still owns
+            // its sink's scratch file.
+            (_renderer?.Sink as IDisposable)?.Dispose();
+            _renderer = null;
+            _rendering = false;
             _scratchStream = null;
             _prevStream = null;
         }

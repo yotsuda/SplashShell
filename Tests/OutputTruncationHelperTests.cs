@@ -392,6 +392,21 @@ public static class OutputTruncationHelperTests
     /// back age-based cleanup tests. Throws on demand via
     /// <see cref="ThrowOnWrite"/> to exercise the save-failure branch.
     /// </summary>
+    /// <summary>
+    /// StringWriter that hands its text to a callback when disposed: lets
+    /// fake filesystems implement <see cref="IOutputSpillFileSystem.CreateText"/>.
+    /// </summary>
+    internal sealed class OnDisposeWriter : StringWriter
+    {
+        private readonly Action<string> _done;
+        public OnDisposeWriter(Action<string> done) { _done = done; }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _done(ToString());
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class FakeFileSystem : IOutputSpillFileSystem
     {
         private readonly ConcurrentDictionary<string, (string Contents, DateTimeOffset Mtime)> _files =
@@ -412,6 +427,13 @@ public static class OutputTruncationHelperTests
             if (ThrowOnWrite) throw new IOException("Simulated write failure.");
             WriteCount++;
             _files[path] = (contents, DateTimeOffset.UtcNow);
+        }
+
+        public TextWriter CreateText(string path)
+        {
+            if (ThrowOnWrite) throw new IOException("Simulated write failure.");
+            WriteCount++;
+            return new OnDisposeWriter(s => _files[path] = (s, DateTimeOffset.UtcNow));
         }
 
         public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)

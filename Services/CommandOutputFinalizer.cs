@@ -138,6 +138,34 @@ internal static class CommandOutputFinalizer
         renderer.Feed(raw.AsSpan());
         var rendered = renderer.Render();
         rowsDropped = renderer.DroppedOutputRows;
+        return PostProcess(rendered);
+    }
+
+    /// <summary>
+    /// The finishing touches on rendered output, as one string: tempfile
+    /// paths replaced, leading SGR resets and surrounding whitespace
+    /// removed, a reset appended if colors are left on.
+    /// </summary>
+    internal static string PostProcess(string rendered)
+    {
+        rendered = PostProcessHead(rendered).TrimEnd();
+        // Append `\e[0m` if the cumulative SGR state at end-of-output is
+        // non-default. Otherwise the consumer's next output (their next
+        // prompt, the AI's next tool result, etc.) inherits whatever
+        // colour / weight / reverse-video the last cell left active —
+        // observed when a command ends with `Write-Error` (red) or a
+        // colourised diagnostic that doesn't emit its own trailing reset.
+        if (NeedsTrailingReset(rendered))
+            rendered += "\x1b[0m";
+        return rendered;
+    }
+
+    /// <summary>
+    /// The part of <see cref="PostProcess"/> that concerns the start of the
+    /// output, for the head of output too large to hold as one string.
+    /// </summary>
+    internal static string PostProcessHead(string rendered)
+    {
         // Multi-line AI commands run from a generated script, so shells name
         // that script in their diagnostics (`bash: /tmp/splashshell-exec-…sh:
         // line 3: …`, pwsh ConciseView `Get-Item: C:\…\.splashshell-exec-…ps1:5`).
@@ -152,19 +180,7 @@ internal static class CommandOutputFinalizer
         // first non-bar character that ends up at that column, producing
         // visible noise like `[mafter` for a bare `"after"` write.
         rendered = LeadingResetSgr.Replace(rendered, "");
-        // Trim whitespace BEFORE deciding about the trailing reset —
-        // the reset is appended after the last visible character, not
-        // after stray newline padding from the renderer's row trimming.
-        rendered = rendered.Trim();
-        // Append `\e[0m` if the cumulative SGR state at end-of-output is
-        // non-default. Otherwise the consumer's next output (their next
-        // prompt, the AI's next tool result, etc.) inherits whatever
-        // colour / weight / reverse-video the last cell left active —
-        // observed when a command ends with `Write-Error` (red) or a
-        // colourised diagnostic that doesn't emit its own trailing reset.
-        if (NeedsTrailingReset(rendered))
-            rendered += "\x1b[0m";
-        return rendered;
+        return rendered.TrimStart();
     }
 
     internal const string TempfilePlaceholder = "<command>";
@@ -215,7 +231,7 @@ internal static class CommandOutputFinalizer
     // non-default — i.e. the LAST SGR sequence in the output is a setter
     // rather than a reset. Trim trailing whitespace first because
     // newlines don't change SGR state.
-    private static bool NeedsTrailingReset(string text)
+    internal static bool NeedsTrailingReset(string text)
     {
         var trimmed = text.TrimEnd();
         Match? last = null;

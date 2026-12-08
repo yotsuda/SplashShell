@@ -73,6 +73,9 @@ public class OutputTruncationHelper
     private const string DroppedOversizeHeaderFormat = "Output too large: the command printed more than splashshell keeps, so its earlier output was dropped. The last {0} characters are saved to: {1}";
     private const string DroppedSaveFailedHeaderFormat = "Output too large: the command printed more than splashshell keeps, so its earlier output was dropped. Could not save the last {0} characters to a file.";
     internal const string DroppedInlineNote = "(The command printed more than splashshell keeps, so its earlier output was dropped. This is the last part.)";
+    // Streamed output past RenderedOutputStore.MaxBodyChars: the file holds
+    // the start, the preview's tail still shows the end.
+    private const string PartialSavedHeaderFormat = "Output too large ({0} characters). The first {1} characters are saved to: {2}. The {3} characters after them were not saved; the end of the output is below.";
 
     // The threshold must exceed the combined preview sizes; otherwise the
     // head and tail slices overlap, producing duplicated content in the
@@ -177,6 +180,83 @@ public class OutputTruncationHelper
         sb.AppendLine(string.Format(TruncatedSeparatorFormat, omitted));
         sb.AppendLine(TailSeparator);
         sb.Append(tail);
+
+        return new OutputTruncationResult(DisplayOutput: sb.ToString(), SpillFilePath: filePath);
+    }
+
+    /// <summary>
+    /// The oversize path for output that was never one string: a
+    /// <see cref="RenderedOutputStore"/> that spilled. Writes the spill file
+    /// as the head after <paramref name="transformHead"/> (the
+    /// start-of-output transforms: input echo removal, leading SGR resets,
+    /// leading whitespace), the store's body, then its last line trimmed
+    /// (with a reset appended when colors are left on). The preview is the
+    /// start of the transformed head and the end of the store's tail.
+    /// </summary>
+    internal virtual OutputTruncationResult ProcessStreamed(RenderedOutputStore store, Func<string, string> transformHead)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(transformHead);
+
+        var head = transformHead(store.HeadText);
+        var last = store.LastLine.TrimEnd();
+        var tailText = store.TailText + last;
+        // The last SGR decides whether colors are left on. It is in the
+        // tail unless the tail has none, then in the head (the body in
+        // between is not read again).
+        bool needsReset = tailText.Contains('\x1b')
+            ? CommandOutputFinalizer.NeedsTrailingReset(tailText)
+            : CommandOutputFinalizer.NeedsTrailingReset(head);
+        if (needsReset)
+        {
+            last += "\x1b[0m";
+            tailText += "\x1b[0m";
+        }
+
+        long savedChars = head.Length + (head.Length > 0 ? 1 : 0) + store.BodyChars + last.Length;
+        long totalChars = savedChars + store.OmittedChars;
+
+        string? filePath = null;
+        string? path = null;
+        try
+        {
+            _fs.CreateDirectory(_directory);
+            path = Path.Combine(_directory, BuildSpillFileName(_clock.UtcNow));
+            using (var writer = _fs.CreateText(path))
+            {
+                writer.Write(head);
+                if (head.Length > 0) writer.Write('\n');
+                store.CopyBodyTo(writer);
+                writer.Write(last);
+            }
+            filePath = path;
+        }
+        catch
+        {
+            // A half-written file would pass for the output: remove it.
+            if (path != null) { try { _fs.DeleteFile(path); } catch { } }
+        }
+
+        var headPreview = head[..FindHeadBoundary(head, PreviewHeadSize)];
+        var tailPreview = tailText[FindTailBoundary(tailText, PreviewTailSize)..];
+        var omitted = totalChars - headPreview.Length - tailPreview.Length;
+
+        var sb = new StringBuilder();
+        if (filePath == null)
+            sb.AppendLine(string.Format(SaveFailedHeaderFormat, totalChars));
+        else
+        {
+            sb.AppendLine(store.OmittedChars > 0
+                ? string.Format(PartialSavedHeaderFormat, totalChars, savedChars, filePath, store.OmittedChars)
+                : string.Format(OversizeHeaderFormat, totalChars, filePath));
+            sb.AppendLine(string.Format(InspectHintFormat, filePath));
+        }
+        sb.AppendLine();
+        sb.AppendLine(HeadSeparator);
+        sb.AppendLine(headPreview);
+        sb.AppendLine(string.Format(TruncatedSeparatorFormat, omitted));
+        sb.AppendLine(TailSeparator);
+        sb.Append(tailPreview);
 
         return new OutputTruncationResult(DisplayOutput: sb.ToString(), SpillFilePath: filePath);
     }
@@ -330,6 +410,8 @@ public interface IOutputSpillFileSystem
     bool DirectoryExists(string path);
     void CreateDirectory(string path);
     void WriteAllText(string path, string contents);
+    /// <summary>Create (or truncate) a file and return a UTF-8 writer for it.</summary>
+    TextWriter CreateText(string path);
     IEnumerable<string> EnumerateFiles(string directory, string searchPattern);
     DateTimeOffset GetLastWriteTimeUtc(string path);
     void DeleteFile(string path);
@@ -424,6 +506,20 @@ internal sealed class DefaultFileSystem : IOutputSpillFileSystem
         // that can't enforce perms, where the data is already local to
         // the user anyway.
         TrySetUnixFileMode(path, SpillFileMode);
+    }
+
+    public TextWriter CreateText(string path)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.Create,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+        // Owner-only from creation on Unix, as in WriteAllText.
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = SpillFileMode;
+        var stream = new FileStream(path, options);
+        return new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 64 * 1024);
     }
 
     public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
