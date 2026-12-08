@@ -175,7 +175,15 @@ public class ShellTools
             return $"Sub-agent allocated: {newId}. Use this agent_id in subsequent calls.";
         }
 
-        var result = await consoleManager.StartConsoleAsync(shell, cwd, reason, agentId, banner);
+        ConsoleManager.StartConsoleResult result;
+        try
+        {
+            result = await consoleManager.StartConsoleAsync(shell, cwd, reason, agentId, banner);
+        }
+        catch (ConsoleManager.ConsoleNotReadyException ex)
+        {
+            return await AppendCachedOutputs(consoleManager, agentId, ex.Message, cancellationToken);
+        }
         var shellInfo = result.ShellFamily != null ? $" ({result.ShellFamily})" : "";
         var cwdInfo = !string.IsNullOrEmpty(result.Cwd) ? $" at {result.Cwd}" : "";
         var response = result.Status == "reused"
@@ -204,7 +212,17 @@ public class ShellTools
         if (string.IsNullOrWhiteSpace(shell))
             return "✗ `shell` is required. Pass shell=\"pwsh\" / \"bash\" / \"zsh\" / \"cmd\" / or a registered REPL adapter name (python, duckdb, psql, node, ...). Stating the target shell on every execute_command call prevents silent routing into whatever console happened to be active — a REPL you were just talking to could otherwise interpret your next shell pipeline as input.";
         var agentId = agent_id ?? "default";
-        var result = await consoleManager.ExecuteCommandAsync(pipeline, timeout_seconds, agentId, shell, cancellationToken);
+        ConsoleManager.ExecuteResult result;
+        try
+        {
+            result = await consoleManager.ExecuteCommandAsync(pipeline, timeout_seconds, agentId, shell, cancellationToken);
+        }
+        catch (ConsoleManager.ConsoleNotReadyException ex)
+        {
+            // The console it started for the command never became ready; the
+            // command was not sent.
+            return await AppendCachedOutputs(consoleManager, agentId, ex.Message + " The command was not run.", cancellationToken);
+        }
 
         string response;
         if (result.TimedOut)

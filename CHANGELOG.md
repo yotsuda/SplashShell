@@ -7,6 +7,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Fixed
 
 - **The saved output file holds the whole output, however long.** Past 100k lines (and, since v0.15.2, past 8M characters) only the last part was kept. Output is now rendered while the command runs: lines that scroll off the screen are final and go straight to the saved file (through a private scratch file past the first 1M characters), so a 300,000-line or 10M-character output is saved in full under `Full output saved to`. The file is capped at about 32M characters; past that the header says how much was not saved, and the preview still shows the end. ([#16](https://github.com/yotsuda/SplashShell/issues/16))
+- **A console that never shows a recognized prompt now says so, and is no longer used.** `start_console` failed with a bare `An error occurred invoking 'start_console'` after 30 s, the console stayed registered, and the next `execute_command` was routed to it and hung. Now the result explains that splashshell never saw the prompt (with the pattern a regex adapter waits for), the console is dropped from splashshell's list so nothing is sent to it, and its window stays open for the user. `execute_command` that started such a console reports the same and that the command was not run. ([#26](https://github.com/yotsuda/SplashShell/issues/26))
 
 ## [0.15.2] - 2026-12-08
 

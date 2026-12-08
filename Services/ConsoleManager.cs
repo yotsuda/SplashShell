@@ -408,7 +408,21 @@ public class ConsoleManager
             TouchActivePid(GetOrCreateAgentState(agentId), resolvedShell, pid);
         }
 
-        await WaitForPipeReadyAsync(pipeName, TimeSpan.FromSeconds(30));
+        try
+        {
+            await WaitForPipeReadyAsync(pipeName, ConsoleReadyTimeout);
+        }
+        catch (TimeoutException)
+        {
+            // The worker opens its pipe once it has seen the shell's first
+            // prompt, and waits for that without a limit (a cold start can
+            // be slow). Stop tracking the console so no command is routed to
+            // it and left waiting, and say why instead of a bare exception.
+            ClearDeadConsole(agentId, pid);
+            var adapter = AdapterRegistry.Default?.Find(NormalizeShellFamily(resolvedShell));
+            throw new ConsoleNotReadyException(pid, displayName, shellFamily ?? NormalizeShellFamily(resolvedShell),
+                adapter?.Name, adapter?.Prompt.Strategy == "regex" ? adapter.Prompt.Primary : null);
+        }
 
         // Query the worker for the actual cwd in shell-native format
         // (e.g., /mnt/c/foo for WSL bash, C:\foo for pwsh).
@@ -2477,6 +2491,32 @@ public class ConsoleManager
         => Path.GetFileNameWithoutExtension(shell).ToLowerInvariant();
 
     public record StartConsoleResult(string Status, int Pid, string DisplayName, string? ShellFamily = null, string? Cwd = null);
+
+    /// <summary>How long a new console may take to show its first prompt.</summary>
+    internal static readonly TimeSpan ConsoleReadyTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// A console started but never became ready: splashshell did not see its
+    /// first prompt within <see cref="ConsoleReadyTimeout"/>. The message is
+    /// written for the AI and returned as the tool result.
+    /// </summary>
+    public sealed class ConsoleNotReadyException : Exception
+    {
+        public ConsoleNotReadyException(int pid, string displayName, string shell, string? adapterName, string? promptPattern)
+            : base(BuildMessage(pid, displayName, shell, adapterName, promptPattern)) { }
+
+        private static string BuildMessage(int pid, string displayName, string shell, string? adapterName, string? promptPattern)
+        {
+            var expects = promptPattern != null
+                ? $" (the {adapterName} adapter waits for a prompt matching /{promptPattern}/)"
+                : "";
+            return $"Error: The {shell} console {displayName} did not become ready within {ConsoleReadyTimeout.TotalSeconds:0} s: "
+                + "splashshell never saw its prompt, so it cannot run commands there. "
+                + $"Either the shell is still starting, or its prompt is not recognized{expects}. "
+                + "splashshell no longer uses that console; its window stays open for the user, who can close it. "
+                + "Try again; if it fails the same way, the prompt is likely not recognized: tell the user, with what the console window shows.";
+        }
+    }
 
     public class ExecuteResult
     {
