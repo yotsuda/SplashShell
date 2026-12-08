@@ -133,11 +133,31 @@ public sealed class VtLiteState
         return grid;
     }
 
-    public void WriteChar(char c)
+    /// <summary>
+    /// Grid char in the second cell of a wide character. A character
+    /// outside the BMP that is two cells wide is stored as its surrogate
+    /// pair across its two cells instead.
+    /// </summary>
+    public const char WideFiller = '\0';
+
+    public void WriteChar(char c) => WriteCells(c, '\0', TerminalWidth.Of(c));
+
+    /// <summary>
+    /// Write one character of display width <paramref name="width"/>:
+    /// <paramref name="c"/> in its first cell and, for width 2,
+    /// <paramref name="second"/> in its second (a low surrogate, or
+    /// <see cref="WideFiller"/>). Width 0 (combining marks) writes nothing:
+    /// the grid holds one char per cell.
+    /// </summary>
+    private void WriteCells(char c, char second, int width)
     {
-        // Auto-wrap at right margin.
-        if (Col >= ViewCols)
+        if (width <= 0) return;
+        if (width > ViewCols) width = 1;
+        // Auto-wrap at right margin; a wide character that doesn't fit in
+        // the last column wraps too, leaving it blank.
+        if (Col >= ViewCols || (width == 2 && Col == ViewCols - 1))
         {
+            if (Col < ViewCols) Grid[Row][Col] = ' ';
             Col = 0;
             if (Row == _scrollBottom)
                 ScrollUp(1);
@@ -148,8 +168,14 @@ public sealed class VtLiteState
             // not the one we left.
             SoftWrap[Row] = true;
         }
-        Grid[Row][Col] = c;
-        Col++;
+        var row = Grid[Row];
+        // Don't leave half of a wide character behind.
+        if (row[Col] == WideFiller && Col > 0) row[Col - 1] = ' ';
+        int end = Col + width - 1;
+        if (end + 1 < ViewCols && row[end + 1] == WideFiller) row[end + 1] = ' ';
+        row[Col] = c;
+        if (width == 2) row[Col + 1] = second == '\0' ? WideFiller : second;
+        Col += width;
     }
 
     public void LineFeed()
@@ -495,6 +521,24 @@ public sealed class VtLiteState
                 }
                 i = next;
             }
+            else if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= text.Length)
+                {
+                    // Low surrogate in the next chunk.
+                    _pending.Append(c);
+                    return;
+                }
+                if (char.IsLowSurrogate(text[i + 1]))
+                {
+                    int width = TerminalWidth.Of(char.ConvertToUtf32(c, text[i + 1]));
+                    if (width == 2) WriteCells(c, text[i + 1], 2);
+                    else if (width == 1) WriteCells('�', '\0', 1);
+                    i += 2;
+                }
+                else i++;
+            }
+            else if (char.IsLowSurrogate(c)) { i++; /* lone surrogate */ }
             else if (c >= ' ') { WriteChar(c); i++; }
             else { i++; /* drop other C0 */ }
         }
@@ -513,7 +557,7 @@ public sealed class VtLiteState
         {
             for (int c = 0; c < ViewCols; c++)
             {
-                if (Grid[r][c] != ' ') { lastNonBlank = r; goto done; }
+                if (Grid[r][c] != ' ' && Grid[r][c] != WideFiller) { lastNonBlank = r; goto done; }
             }
         }
         done:
@@ -524,8 +568,9 @@ public sealed class VtLiteState
         {
             if (r > 0) sb.Append('\n');
             int end = ViewCols - 1;
-            while (end >= 0 && Grid[r][end] == ' ') end--;
-            if (end >= 0) sb.Append(new string(Grid[r], 0, end + 1));
+            while (end >= 0 && (Grid[r][end] == ' ' || Grid[r][end] == WideFiller)) end--;
+            for (int c = 0; c <= end; c++)
+                if (Grid[r][c] != WideFiller) sb.Append(Grid[r][c]);
         }
         return sb.ToString();
     }

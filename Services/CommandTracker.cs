@@ -105,7 +105,26 @@ public class CommandTracker
         lock (_lock)
         {
             if (_isAiCommand) _capturedBaselineSnapshot = snapshot;
+            _fallbackBaselineWanted = false;
         }
+    }
+
+    // Set by SkipCommandStartMarker: the command has no OSC C, so no
+    // baseline arrives with it. The worker's read loop then snapshots its
+    // VtLiteState right before it feeds the next output, which is the
+    // screen as of the capture's start (the read loop owns that state, so
+    // the snapshot needs no locking against it).
+    private bool _fallbackBaselineWanted;
+
+    /// <summary>
+    /// True while the current AI command started its capture without OSC C
+    /// and has no baseline yet: the worker should call
+    /// <see cref="SetCapturedBaseline"/> with its VtLiteState before
+    /// feeding more output.
+    /// </summary>
+    public bool WantsFallbackBaseline
+    {
+        get { lock (_lock) return _isAiCommand && _fallbackBaselineWanted; }
     }
 
     // Capture handed off to the worker's finalize-once path but still
@@ -356,6 +375,7 @@ public class CommandTracker
             _commandGeneration++;
             _promptStartOffset = null;
             _capturedBaselineSnapshot = null;
+            _fallbackBaselineWanted = false;
             _capture = new CommandOutputCapture();
             _exitCode = 0;
             _errorCount = 0;
@@ -447,6 +467,7 @@ public class CommandTracker
         {
             if (!_isAiCommand) return;
             _capture?.ForceCommandStartAtZero();
+            if (_capturedBaselineSnapshot == null) _fallbackBaselineWanted = true;
         }
     }
 

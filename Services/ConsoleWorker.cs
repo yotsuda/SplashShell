@@ -143,6 +143,16 @@ public class ConsoleWorker
     // loop, expected <5% on large outputs.
     private VtLiteState _vtState = new(30, 200);
 
+    // Adapters without OSC C (cmd, python, other REPLs) get their baseline
+    // here: right before the read loop feeds the first output after the
+    // command registered, _vtState holds the screen as of the capture's
+    // start. Called only from the read loop, which owns _vtState.
+    private void SnapshotFallbackBaselineIfWanted()
+    {
+        if (_tracker.WantsFallbackBaseline)
+            _tracker.SetCapturedBaseline(_vtState.Snapshot());
+    }
+
     // Partial DSR prefix held across PTY chunks: up to 3 bytes ("\x1b",
     // "\x1b[", or "\x1b[6") when the 4-byte DSR query "\x1b[6n" straddles
     // two reads. Flushed by AnswerAndStripDsr on the call that completes
@@ -2330,6 +2340,7 @@ public class ConsoleWorker
                         if (evt.TextOffset > lastOffset)
                         {
                             var slice = result.Cleaned.Substring(lastOffset, evt.TextOffset - lastOffset);
+                            SnapshotFallbackBaselineIfWanted();
                             _vtState.Feed(slice.AsSpan());
                             _tracker.FeedOutput(slice);
                             _outputLength += slice.Length;
@@ -2362,6 +2373,7 @@ public class ConsoleWorker
                     if (lastOffset < result.Cleaned.Length)
                     {
                         var tail = result.Cleaned.Substring(lastOffset);
+                        SnapshotFallbackBaselineIfWanted();
                         _vtState.Feed(tail.AsSpan());
                         _tracker.FeedOutput(tail);
                         _outputLength += tail.Length;

@@ -169,7 +169,7 @@ public static class CommandOutputRendererTests
             // re-emits the wrapping char (`9`) at the start of the
             // continuation; the renderer redirects to col N-1 so that
             // duplicate overwrites itself rather than appending.
-            r.Feed("0123456789\r\n\x1b[24;10H9 next part\r\n");
+            r.Feed("0123456789\r\n\x1b[23;10H9 next part\r\n");
             var output = r.Render();
 
             Assert(output == "0123456789 next part",
@@ -189,11 +189,11 @@ public static class CommandOutputRendererTests
             var snapshot = BuildSnapshot(rows, cols, grid, pRow: 23, pCol: 0);
 
             var r = new CommandOutputRenderer(snapshot);
-            r.Feed("0123456789\r\n\x1b[24;10H9 abcdefgh\r\n\x1b[24;10Hh last\r\n");
+            r.Feed("0123456789\r\n\x1b[23;10H9abcdefghij\r\n\x1b[23;10Hj last\r\n");
             var output = r.Render();
 
-            Assert(output == "0123456789 abcdefgh last",
-                $"multi-wrap soft-wrap chain joined — expected \"0123456789 abcdefghi last\", got {Quote(output)}");
+            Assert(output == "0123456789abcdefghij last",
+                $"multi-wrap soft-wrap chain joined — expected \"0123456789abcdefghij last\", got {Quote(output)}");
         }
 
         // Negative: a CUP that arrives after a full-width line but
@@ -245,7 +245,7 @@ public static class CommandOutputRendererTests
             // 105-char prefix ending with `L` (the L of CRL), wrap, CUP
             // back to margin (col 105 = 1-indexed), continuation begins
             // with `L` (DECAWM re-emit) followed by `F the next time...`
-            r.Feed("warning: in the working copy of 'LilySharp.Core/Rendering/IDrawingContext.cs', LF will be replaced by CRL\r\n\x1b[24;105HLF the next time Git touches it\r\n");
+            r.Feed("warning: in the working copy of 'LilySharp.Core/Rendering/IDrawingContext.cs', LF will be replaced by CRL\r\n\x1b[23;105HLF the next time Git touches it\r\n");
             var output = r.Render();
 
             const string expected = "warning: in the working copy of 'LilySharp.Core/Rendering/IDrawingContext.cs', LF will be replaced by CRLF the next time Git touches it";
@@ -295,11 +295,132 @@ public static class CommandOutputRendererTests
                 $"padding: ICH count clamped (rendered {output2.Length} chars)");
         }
 
+        // Physical screen (#19). The prompt sits on the bottom row of a
+        // 30x120 screen, as after a few commands; output then wraps the
+        // way ConPTY sends it (see ConPtyWrap).
+        {
+            var line = "START_" + string.Join("_", Enumerable.Range(1, 45).Select(i => $"tok{i}")) + "_END";
+            var output = RenderAtBottom(ConPtyWrap(line, 30, 120) + "\r\n");
+            Assert(output == line, $"wrap: a line wrapped twice comes back whole — got {Quote(output)}");
+        }
+        {
+            // The exact bytes ConPTY sent for the line above (worker log).
+            var raw = "START_tok1_tok2_tok3_tok4_tok5_tok6_tok7_tok8_tok9_tok10_tok11_tok12_tok13_tok14_tok15_tok16_tok17_tok18_tok19_tok20_tok\r\n\x1b[29;120Hk21_tok22_tok23_tok24_tok25_tok26_tok27_tok28_tok29_tok30_tok31_tok32_tok33_tok34_tok35_tok36_tok37_tok38_tok39_tok40_tok\r\n\x1b[29;120Hk41_tok42_tok43_tok44_tok45_END\r\n";
+            var expected = "START_" + string.Join("_", Enumerable.Range(1, 45).Select(i => $"tok{i}")) + "_END";
+            var output = RenderAtBottom(raw);
+            Assert(output == expected, $"wrap: recorded ConPTY bytes for a twice-wrapped line — got {Quote(output)}");
+        }
+        {
+            // Recorded: wide characters, the wrap CUP lands on column 119.
+            var raw = "{\"msg\":\"日本語のパスとエラー日本語のパスとエラー日本語のパスとエラー日本語のパスとエラー日本語のパスとエラー日本語のパス\r\n\x1b[29;119Hスとエラー日本語のパスとエラー\",\"code\":500}\r\n";
+            var expected = "{\"msg\":\"" + string.Concat(Enumerable.Repeat("日本語のパスとエラー", 7)) + "\",\"code\":500}";
+            var output = RenderAtBottom(raw);
+            Assert(output == expected, $"wrap: recorded ConPTY bytes for a wrapped CJK line — got {Quote(output)}");
+        }
+        {
+            // A wide character that would start in the last column: ConPTY
+            // writes a space there and wraps first. That space is padding,
+            // not text, and is left out when the rows join.
+            var line = new string('a', 119) + "日本";
+            var output = RenderAtBottom(ConPtyWrap(line, 30, 120) + "\r\n");
+            Assert(output == line, $"wrap: wide char at the last column wraps, padding dropped — got {Quote(output)}");
+            var unix = RenderAtBottom(line + "\r\n");
+            Assert(unix == line, $"wrap: same without ConPTY's padding space — got {Quote(unix)}");
+        }
+        {
+            var line = new string('a', 119) + " next";
+            var output = RenderAtBottom(ConPtyWrap(line, 30, 120) + "\r\n");
+            Assert(output == line, $"wrap: a space in the wrapped row's last column is kept — got {Quote(output)}");
+        }
+        {
+            // Unix PTYs send a long line as is; the screen wraps it.
+            var line = new string('x', 250);
+            var output = RenderAtBottom(line + "\r\n");
+            Assert(output == line, $"wrap: a long line without wrap sequences comes back whole — got {Quote(output)}");
+        }
+        {
+            // More lines than the screen: rows that scroll off the top are
+            // kept, in order.
+            var sb = new System.Text.StringBuilder();
+            for (int i = 1; i <= 100; i++) sb.Append("line ").Append(i).Append("\r\n");
+            var output = RenderAtBottom(sb.ToString());
+            var expected = string.Join("\n", Enumerable.Range(1, 100).Select(i => $"line {i}"));
+            Assert(output == expected, $"scroll: 100 lines through a 30-row screen come back in order — got {Quote(output.Length > 80 ? output[..80] + "..." : output)}");
+        }
+        {
+            // Overwriting half of a wide character blanks the other half.
+            var r = new CommandOutputRenderer();
+            r.Feed("日本\x1b[2Gx\r\n");
+            var output = r.Render();
+            Assert(output == " x本", $"wide: overwriting a wide char's second cell blanks its first — got {Quote(output)}");
+        }
+
+        // Adapters without OSC C snapshot before the input echo: the prompt
+        // left of the snapshot's cursor is not output, so EchoStripper
+        // finds the echo at the very start.
+        {
+            var grid = BuildBlankGrid(10, 40);
+            WriteLineAt(grid[9], "C:\\> ");
+            var snapshot = BuildSnapshot(10, 40, grid, pRow: 9, pCol: 5);
+            var r = new CommandOutputRenderer(snapshot);
+            r.Feed("echo hi\r\nhi\r\n\r\nC:\\>");
+            var output = r.Render();
+            Assert(output == "echo hi\nhi\n\nC:\\>", $"prompt: the snapshot's prompt is left out — got {Quote(output)}");
+
+            var erased = new CommandOutputRenderer(snapshot);
+            erased.Feed("\rX> echo\r\n");
+            Assert(erased.Render() == "X> echo", "prompt: a rewritten prompt row is output whole");
+        }
+
         Console.WriteLine($"CommandOutputRenderer: {pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }
 
     // ---- helpers ----
+
+    // Render `output` as a command's output on a 30x120 screen whose
+    // prompt line is the bottom row, the cursor on it after the command
+    // echo (the state after a screenful of earlier output).
+    private static string RenderAtBottom(string output)
+    {
+        var vt = new VtLiteState(30, 120);
+        for (int i = 1; i <= 40; i++) vt.Feed($"{i}\r\n".AsSpan());
+        vt.Feed("PS C:\\> Write-Output stuff\r\n".AsSpan());
+        var r = new CommandOutputRenderer(vt.Snapshot());
+        r.Feed(output);
+        return r.Render();
+    }
+
+    // The bytes ConPTY sends for `line` written on the bottom row of a
+    // rows x cols screen: when a row fills, "\r\n" scrolls, a CUP goes back
+    // to the last cell of the row that just moved up, the character in that
+    // cell is written again, and the rest follows. A wide character that
+    // would start in the last column is preceded by a padding space.
+    private static string ConPtyWrap(string line, int rows, int cols)
+    {
+        var sb = new System.Text.StringBuilder();
+        int col = 0;
+        string last = "";
+        int lastCol = 0;
+        foreach (var rune in line.EnumerateRunes())
+        {
+            int w = TerminalWidth.Of(rune);
+            if (w == 2 && col == cols - 1)
+            {
+                sb.Append(' ');
+                last = " "; lastCol = col; col++;
+            }
+            if (col + w > cols)
+            {
+                sb.Append($"\r\n\x1b[{rows - 1};{lastCol + 1}H").Append(last);
+                col = 0;
+            }
+            var s = rune.ToString();
+            sb.Append(s);
+            last = s; lastCol = col; col += w;
+        }
+        return sb.ToString();
+    }
 
     private static char[][] BuildBlankGrid(int rows, int cols)
     {

@@ -273,6 +273,20 @@ internal static class EchoStripper
                 continue;
             }
 
+            // A wide character that would start in the last column wraps
+            // to the next row, and ConPTY writes a space in that column
+            // first. That space was never typed either.
+            if (oc == ' ' && sentInput[ci] != ' ' && TerminalWidth.Of(sentInput[ci]) == 2)
+            {
+                int ni = oi + 1;
+                while (ni < output.Length && output[ni] is '\r' or '\n') ni++;
+                if (ni < output.Length && output[ni] == sentInput[ci])
+                {
+                    oi++;
+                    continue;
+                }
+            }
+
             if (oc != sentInput[ci])
                 return output;
 

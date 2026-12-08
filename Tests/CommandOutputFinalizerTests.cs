@@ -165,6 +165,15 @@ public static class CommandOutputFinalizerTests
                 $"echo-wrap: soft-wrap bytes inside payload are skipped (got: {stripped.Replace("\n", "\\n")})");
         }
 
+        // ConPTY's padding space before a wide character that wrapped
+        // from the last column is skipped too; a real mismatch still fails.
+        {
+            var stripped = EchoStripper.Strip("echo ab \n日本\nOUT", "echo ab日本\r", "\r");
+            Assert(stripped == "OUT", $"echo-pad: padding space before a wrapped wide char skipped (got: {stripped.Replace("\n", "\\n")})");
+            var mismatch = EchoStripper.Strip("echo ab X日本\nOUT", "echo ab日本\r", "\r");
+            Assert(mismatch.StartsWith("echo ab X"), "echo-pad: other text before the wide char still mismatches");
+        }
+
         // Empty ptyPayload: nothing to strip, return output verbatim.
         {
             var stripped = EchoStripper.Strip("hello", "", "\n");
