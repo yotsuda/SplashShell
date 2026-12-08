@@ -1,6 +1,6 @@
 schema: 1
 name: sqlite3
-version: 0.1.0
+version: 0.1.1
 description: >
   SQLite's built-in command-line REPL (`sqlite3`) driven as a splashshell
   adapter. Launches on an in-memory database so each session is
@@ -9,8 +9,9 @@ description: >
   touching real data. To open a real database, use `.open path.db`
   from inside the session.
 
-  The prompt is the classic `sqlite> ` (continuation is `   ...> `
-  with a counter). Output mode is forced to `list` with no headers
+  The prompt is set to the classic `sqlite> ` (continuation `   ...> `)
+  at launch: recent sqlite (3.54.1, 3.55.0) prints a colored `SQLite-3.54 memory->` prompt
+  by default. Output mode is forced to `list` with no headers
   at launch so query results are pipe-separated and trivially
   parseable — sqlite 3.33+ defaults to a pretty "box" render that
   would otherwise require adapter-side output normalization.
@@ -33,12 +34,15 @@ process:
     - /usr/local/bin/sqlite3
     - /opt/homebrew/bin/sqlite3
   # `-cmd` runs dot-commands before the first prompt; each appears as
-  # a separate `-cmd` argument. `.mode list` reverts to pipe-separated
+  # a separate `-cmd` argument. `.prompt` pins the classic prompt that
+  # the regex below waits for: recent sqlite (3.54.1, 3.55.0) defaults to a colored
+  # `SQLite-<version> <db>->` prompt, and the user's ~/.sqliterc may set
+  # another one (`-cmd` runs after it). `.mode list` reverts to pipe-separated
   # output (the historical default, still the most regex-friendly);
   # `.headers off` suppresses column names so a `SELECT 1+1;` produces
   # just `2\n` instead of a header + separator + data block.
   # `:memory:` is the target database — in-memory, fresh every launch.
-  command_template: '"{shell_path}" -cmd ".mode list" -cmd ".headers off" ":memory:"'
+  command_template: '"{shell_path}" -cmd ".prompt ''sqlite> '' ''   ...> ''" -cmd ".mode list" -cmd ".headers off" ":memory:"'
   inherit_environment: true
   encoding: utf-8
   # sqlite3 on Windows reads stdin via fgets under ConPTY cooked mode.

@@ -7,6 +7,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 ### Fixed
 
 - **A command's result is no longer lost when the client gives up on the call.** A client that cancels an `execute_command` call — on its own timeout (OpenCode stops waiting after 60 s by default) or because the user cancelled — never reads the response, and the result that would have come back in it was dropped; the next `execute_command` also waited until the abandoned command finished. On a cancel, splashshell now moves the command to the background at once, so the next call is not held up, and the result comes back with the agent's next tool call (or `wait_for_completion`). A result that was already on its way back, or drained by a call that was then cancelled, is kept for the next call too.
+- **The sqlite3 adapter works with sqlite 3.54 and later.** These print a colored `SQLite-3.54 memory→` prompt instead of `sqlite> `, so the console never became ready: `start_console` failed with a generic error and `execute_command` hung. The adapter now sets the classic prompt at launch, which also overrides a prompt set in `~/.sqliterc`. ([#26](https://github.com/yotsuda/SplashShell/issues/26))
 
 ## [0.15.1] - 2026-12-05
 
