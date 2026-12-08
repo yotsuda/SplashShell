@@ -56,6 +56,17 @@ OpenCode gives up on a tool call after 60 seconds unless the entry sets `timeout
 
 </details>
 
+<details>
+<summary>Windows: keep console windows from taking the keyboard focus</summary>
+
+A new console window can take the keyboard focus from the window you are typing in, so your keystrokes land in the console: always when Windows Terminal is the default terminal (Windows 11), and on some systems with the classic console too. Add `--console-launch minimized` to the arguments, and consoles open minimized in the taskbar instead, never taking the focus; open one from the taskbar to watch it:
+
+```bash
+claude mcp add-json splash -s user '{"command":"npx","args":["-y","splashshell@latest","--console-launch","minimized"]}'
+```
+
+</details>
+
 ## Why splashshell?
 
 splashshell gives AI a **stateful and visible** REPL session — the same window you can read along with and type into yourself. That combination unlocks workflows other MCP servers can't support: secrets the AI never sees, full PowerShell module ecosystems, real debugger sessions.

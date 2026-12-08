@@ -4,6 +4,10 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 
 ## [Unreleased]
 
+### Added
+
+- **`--console-launch minimized` keeps console windows from taking the keyboard focus (Windows).** A new console could take the focus from the window the user was typing in, so their keystrokes ran in the console: always when Windows Terminal is the default terminal (Windows hands the console to it and drops the no-activate flag), and reported on Windows 10's classic console too. With `--console-launch minimized` in the server's arguments, consoles open as minimized classic console windows that never take the focus; the user opens one from the taskbar. The default (`normal`) is unchanged. ([#25](https://github.com/yotsuda/SplashShell/issues/25))
+
 ### Fixed
 
 - **The saved output file holds the whole output, however long.** Past 100k lines (and, since v0.15.2, past 8M characters) only the last part was kept. Output is now rendered while the command runs: lines that scroll off the screen are final and go straight to the saved file (through a private scratch file past the first 1M characters), so a 300,000-line or 10M-character output is saved in full under `Full output saved to`. The file is capped at about 32M characters; past that the header says how much was not saved, and the preview still shows the end. Saved files also have a total budget now: past 512 MB the oldest go first (only files older than 10 minutes, so a result not yet picked up survives), besides the existing 2-hour sweep. ([#16](https://github.com/yotsuda/SplashShell/issues/16))

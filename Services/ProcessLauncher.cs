@@ -68,6 +68,24 @@ public class ProcessLauncher
     private const uint STARTF_USESHOWWINDOW = 0x00000001;
     private const ushort SW_HIDE = 0;
     private const ushort SW_SHOWNOACTIVATE = 4;
+    private const ushort SW_SHOWMINNOACTIVE = 7;
+
+    /// <summary>
+    /// How console windows open on Windows (<c>--console-launch</c>).
+    /// Normal: shown without activation (SW_SHOWNOACTIVATE). The new window
+    /// can still take the keyboard focus, so typing meant for another
+    /// window lands in the console (#25, seen on Windows 10's classic
+    /// console): Windows hands a new console to Windows Terminal when that
+    /// is the default terminal (Windows 11 22H2 and later), and the handoff
+    /// drops the flag. Minimized: a minimized classic
+    /// console (SW_SHOWMINNOACTIVE), which conhost honors and which skips
+    /// the handoff, so it never takes the focus; the user opens it from the
+    /// taskbar.
+    /// </summary>
+    public enum ConsoleLaunch { Normal, Minimized }
+
+    /// <summary>Set from the proxy's <c>--console-launch</c> option.</summary>
+    public static ConsoleLaunch ConsoleLaunchMode { get; set; } = ConsoleLaunch.Normal;
 
     /// <summary>
     /// Launch a splashshell console worker (--console mode) with clean environment.
@@ -376,7 +394,9 @@ public class ProcessLauncher
             {
                 cb = (uint)Marshal.SizeOf<STARTUPINFOW>(),
                 dwFlags = STARTF_USESHOWWINDOW,
-                wShowWindow = hideWindow ? SW_HIDE : SW_SHOWNOACTIVATE,
+                wShowWindow = hideWindow ? SW_HIDE
+                    : ConsoleLaunchMode == ConsoleLaunch.Minimized ? SW_SHOWMINNOACTIVE
+                    : SW_SHOWNOACTIVATE,
             };
             var pi = new PROCESS_INFORMATION();
 

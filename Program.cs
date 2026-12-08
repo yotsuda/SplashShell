@@ -195,6 +195,16 @@ public class Program
             return;
         }
 
+        // MCP server options: `--console-launch normal|minimized` (also
+        // `--console-launch=minimized`). Taken out before the check below.
+        if (!TryTakeConsoleLaunch(ref args, out var launchError))
+        {
+            Console.Error.WriteLine($"splashshell: {launchError}");
+            PrintUsage(Console.Error);
+            Environment.Exit(2);
+            return;
+        }
+
         // No args → MCP stdio server. Any other arg combination that
         // reaches here is unrecognized; silently entering MCP server
         // mode would block on stdin waiting for JSON-RPC and look like
@@ -240,12 +250,56 @@ public class Program
         await host.RunAsync();
     }
 
+    // Remove `--console-launch <mode>` / `--console-launch=<mode>` from args
+    // and apply it. False with an error for a missing or unknown mode.
+    private static bool TryTakeConsoleLaunch(ref string[] args, out string? error)
+    {
+        error = null;
+        const string Option = "--console-launch";
+        var rest = new List<string>();
+        string? value = null;
+        bool seen = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            var a = args[i];
+            if (a.Equals(Option, StringComparison.OrdinalIgnoreCase))
+            {
+                seen = true;
+                value = i + 1 < args.Length ? args[++i] : null;
+            }
+            else if (a.StartsWith(Option + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                seen = true;
+                value = a[(Option.Length + 1)..];
+            }
+            else rest.Add(a);
+        }
+        if (!seen) return true;
+        ProcessLauncher.ConsoleLaunch? mode = value?.ToLowerInvariant() switch
+        {
+            "normal" => ProcessLauncher.ConsoleLaunch.Normal,
+            "minimized" => ProcessLauncher.ConsoleLaunch.Minimized,
+            _ => null,
+        };
+        if (mode is { } m)
+        {
+            ProcessLauncher.ConsoleLaunchMode = m;
+            args = rest.ToArray();
+            return true;
+        }
+        error = $"{Option}: expected normal or minimized, got '{value ?? ""}'.";
+        return false;
+    }
+
     private static void PrintUsage(TextWriter writer)
     {
         writer.WriteLine("Usage: splashshell [option]");
         writer.WriteLine();
         writer.WriteLine("Modes (mutually exclusive):");
         writer.WriteLine("  (no args)            run as MCP stdio server (default)");
+        writer.WriteLine("      --console-launch normal|minimized");
+        writer.WriteLine("                       Windows: how console windows open. minimized opens");
+        writer.WriteLine("                       them minimized, so they never take the keyboard focus");
         writer.WriteLine("  --console <args>     run as ConPTY console worker (internal use)");
         writer.WriteLine("  --test [--e2e] [--conpty]");
         writer.WriteLine("                       run unit / e2e / ConPTY-minimal tests");
