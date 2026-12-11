@@ -173,6 +173,7 @@ public class Program
             Tests.CommandOutputCaptureTests.Run();
             Tests.CommandOutputRendererTests.Run();
             Tests.RenderedOutputTests.Run();
+            await Tests.PipeHardeningTests.Run();
             Tests.CommandOutputFinalizerTests.Run();
             Tests.FileToolsTests.Run();
             Tests.ShellToolsTests.Run();

@@ -228,6 +228,16 @@ graph TB
 
 </details>
 
+### Trust model
+
+The proxy and its console workers talk over named pipes (Unix domain sockets on Linux and macOS) that only the current user can open: they are created with `CurrentUserOnly`, so other accounts on the machine, services included, cannot connect. **Processes running as the same user are trusted**: like a terminal window the user has open, a console can be reached by any program running as that user. Within that boundary splashshell keeps the surface narrow:
+
+- Running commands, reading the screen and typing go through a console's working pipe, which is named for the proxy (and agent) that owns it. The second pipe every console keeps, which lets a new proxy re-claim the console after the old proxy exited, answers only status and claim requests.
+- A console held by a running proxy refuses claims, and a re-claim takes effect only once the new owner is committed; a claim that does not complete is not used.
+- Every message is length-checked (64 MiB at most) before anything is allocated.
+
+Keeping other programs of the same user away from the shell would take a separate OS account or a sandbox, which splashshell does not provide.
+
 ## Build from source
 
 ```bash

@@ -997,7 +997,7 @@ public class ConsoleWorkerTests
     /// because every code path under test reads only from the
     /// worker's cache / spill-lease state.
     /// </summary>
-    private static ConsoleWorker BuildDetachedWorker()
+    internal static ConsoleWorker BuildDetachedWorker()
     {
         return new ConsoleWorker(
             pipeName: "SP.unit-test",
@@ -1818,32 +1818,7 @@ public class ConsoleWorkerTests
         using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         await client.ConnectAsync(cts.Token);
-
-        var msgBytes = PipeJson.BuildObjectBytes(writeBody);
-        var lenBytes = BitConverter.GetBytes(msgBytes.Length);
-
-        await client.WriteAsync(lenBytes, cts.Token);
-        await client.WriteAsync(msgBytes, cts.Token);
-        await client.FlushAsync(cts.Token);
-
-        var recvLenBytes = new byte[4];
-        await ReadExactAsync(client, recvLenBytes, cts.Token);
-        var recvLen = BitConverter.ToInt32(recvLenBytes);
-
-        var recvBytes = new byte[recvLen];
-        await ReadExactAsync(client, recvBytes, cts.Token);
-
-        return PipeJson.ParseElement(recvBytes);
-    }
-
-    private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
-    {
-        int offset = 0;
-        while (offset < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
-            if (read == 0) throw new IOException("Pipe closed");
-            offset += read;
-        }
+        await PipeFraming.WriteFrameAsync(client, PipeJson.BuildObjectBytes(writeBody), cts.Token);
+        return PipeJson.ParseElement(await PipeFraming.ReadFrameAsync(client, cts.Token));
     }
 }

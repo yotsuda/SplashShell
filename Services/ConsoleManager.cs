@@ -1238,23 +1238,10 @@ public class ConsoleManager
         using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         await client.ConnectAsync(cts.Token);
-
-        var msgBytes = PipeJson.BuildObjectBytes(writeBody);
-        var lenBytes = BitConverter.GetBytes(msgBytes.Length);
-
-        await client.WriteAsync(lenBytes, cts.Token);
-        await client.WriteAsync(msgBytes, cts.Token);
-        await client.FlushAsync(cts.Token);
-
-        // Read response
-        var recvLenBytes = new byte[4];
-        await ReadExactAsync(client, recvLenBytes, cts.Token);
-        var recvLen = BitConverter.ToInt32(recvLenBytes);
-
-        var recvBytes = new byte[recvLen];
-        await ReadExactAsync(client, recvBytes, cts.Token);
-
-        return PipeJson.ParseElement(recvBytes);
+        await PipeFraming.WriteFrameAsync(client, PipeJson.BuildObjectBytes(writeBody), cts.Token);
+        // The reader refuses a length outside 1..MaxFrameBytes before
+        // allocating (#14).
+        return PipeJson.ParseElement(await PipeFraming.ReadFrameAsync(client, cts.Token));
     }
 
     // Deserialize the optional "errorMessages" string array the worker
@@ -1291,6 +1278,64 @@ public class ConsoleManager
     /// produce the same result shape as a pwsh command that simply
     /// did not populate it.
     /// </summary>
+    /// <summary>
+    /// Take a console's cached results with get_cached_output. The worker
+    /// keeps each response within one pipe frame and says <c>more</c> while
+    /// entries are left (#14), so this asks again until it doesn't. A
+    /// failure on the first request is thrown (nothing was taken yet; the
+    /// caller retries later); a failure on a later one returns what came
+    /// back so far, since the worker has already removed those entries.
+    /// </summary>
+    private async Task<List<ExecuteResult>> DrainCachedOutputAsync(string pipe, int pid)
+    {
+        var results = new List<ExecuteResult>();
+        ConsoleInfo? info;
+        lock (_lock) info = _consoles.GetValueOrDefault(pid);
+        var displayName = info?.DisplayName ?? $"#{pid}";
+
+        for (int round = 0; ; round++)
+        {
+            JsonElement resp;
+            try
+            {
+                resp = await SendPipeRequestAsync(pipe, w => w.WriteString("type", "get_cached_output"), TimeSpan.FromSeconds(5));
+            }
+            catch when (round > 0)
+            {
+                break;
+            }
+
+            var status = resp.TryGetProperty("status", out var st) ? st.GetString() : null;
+            if (status != "ok"
+                || !resp.TryGetProperty("results", out var arr)
+                || arr.ValueKind != JsonValueKind.Array)
+                break;
+
+            foreach (var entry in arr.EnumerateArray())
+            {
+                var r = new ExecuteResult
+                {
+                    Pid = pid,
+                    Output = entry.TryGetProperty("output", out var o) ? o.GetString() ?? "" : "",
+                    ExitCode = entry.TryGetProperty("exitCode", out var e) ? e.GetInt32() : 0,
+                    Duration = entry.TryGetProperty("duration", out var d) ? d.GetString() ?? "0" : "0",
+                    Command = entry.TryGetProperty("command", out var c) ? c.GetString() : null,
+                    DisplayName = displayName,
+                    ShellFamily = info?.ShellFamily,
+                    Cwd = entry.TryGetProperty("cwd", out var w) ? w.GetString() : null,
+                    StatusLine = entry.TryGetProperty("statusLine", out var sl) ? sl.GetString() : null,
+                    SpillFilePath = entry.TryGetProperty("spillFilePath", out var sp) ? sp.GetString() : null,
+                };
+                ReadOscExtensionFields(entry, r);
+                results.Add(r);
+            }
+
+            if (!(resp.TryGetProperty("more", out var more) && more.ValueKind == JsonValueKind.True))
+                break;
+        }
+        return results;
+    }
+
     private static void ReadOscExtensionFields(JsonElement obj, ExecuteResult r)
     {
         r.ErrorCount = obj.TryGetProperty("errorCount", out var ec)
@@ -1302,47 +1347,42 @@ public class ConsoleManager
             && tec.ValueKind == JsonValueKind.Number ? tec.GetInt32() : 0;
     }
 
-    private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
-    {
-        int offset = 0;
-        while (offset < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
-            if (read == 0) throw new IOException("Pipe closed");
-            offset += read;
-        }
-    }
-
     // --- Pipe readiness ---
 
-    private static async Task WaitForPipeReadyAsync(string pipeName, TimeSpan timeout)
+    /// <summary>
+    /// Wait until a worker answers a ping on <paramref name="pipeName"/> with
+    /// a complete <c>status: ok</c> frame. Each attempt and each pause
+    /// between attempts is bounded by what is left of
+    /// <paramref name="timeout"/>, so a silent peer, a garbage length or a
+    /// wrong answer cannot hold this past the deadline (#14).
+    /// </summary>
+    internal static async Task WaitForPipeReadyAsync(string pipeName, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
+        TimeSpan Remaining() => deadline - DateTime.UtcNow;
+        while (Remaining() > TimeSpan.Zero)
         {
             try
             {
+                var attempt = Remaining() < TimeSpan.FromSeconds(2) ? Remaining() : TimeSpan.FromSeconds(2);
+                if (attempt <= TimeSpan.Zero) break;
+                using var cts = new CancellationTokenSource(attempt);
                 using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 await client.ConnectAsync(cts.Token);
-
-                // Send a ping to verify the worker is fully ready
-                var msgBytes = PipeJson.BuildObjectBytes(w => w.WriteString("type", "ping"));
-                var lenBytes = BitConverter.GetBytes(msgBytes.Length);
-                await client.WriteAsync(lenBytes);
-                await client.WriteAsync(msgBytes);
-                await client.FlushAsync();
-
-                // Read response
-                var recvLenBytes = new byte[4];
-                await ReadExactAsync(client, recvLenBytes, CancellationToken.None);
-                // If we got here, pipe is ready
-                return;
+                await PipeFraming.WriteFrameAsync(client, PipeJson.BuildObjectBytes(w => w.WriteString("type", "ping")), cts.Token);
+                var reply = PipeJson.ParseElement(await PipeFraming.ReadFrameAsync(client, cts.Token));
+                if (reply.ValueKind == JsonValueKind.Object
+                    && reply.TryGetProperty("status", out var st)
+                    && st.ValueKind == JsonValueKind.String
+                    && st.GetString() == "ok")
+                    return;
             }
             catch
             {
-                await Task.Delay(300);
+                // Not there yet, not a worker, or not answering: try again.
             }
+            var pause = Remaining() < TimeSpan.FromMilliseconds(300) ? Remaining() : TimeSpan.FromMilliseconds(300);
+            if (pause > TimeSpan.Zero) await Task.Delay(pause);
         }
         throw new TimeoutException($"Console worker pipe '{pipeName}' did not become ready within {timeout.TotalSeconds}s");
     }
@@ -1540,39 +1580,61 @@ public class ConsoleManager
                     return (pid.Value, displayName);
                 }
 
-                // Unowned console — claim it under the discovering
-                // agent's id so the resulting SP.{proxy}.{agent}.{pid}
-                // pipe lands in this agent's routing partition. Worker
-                // and proxy must agree on the agent_id baked into the
-                // pipe name; passing the same value in both the claim
-                // payload (worker uses it to rebuild the pipe) and the
-                // pipe name we wait on keeps them aligned.
                 var displayNameNew = AssignConsoleName(pid.Value);
-                var newPipeName = GetPipeName(agentId, pid.Value);
-                try
+                string newPipeName;
+                if (pipe.Split('.').Length == 4)
                 {
-                    var claimResponse = await SendPipeRequestAsync(pipe, w =>
+                    // One of this proxy's own pipes that isn't tracked: a
+                    // claim whose readiness wait gave up before the owned pipe
+                    // came up. The worker is already ours; track it as is.
+                    newPipeName = pipe;
+                    try { await SendPipeRequestAsync(pipe, w => { w.WriteString("type", "set_title"); w.WriteString("title", displayNameNew); }, TimeSpan.FromSeconds(3)); }
+                    catch { /* best-effort */ }
+                }
+                else
+                {
+                    // Unowned console — claim it under the discovering
+                    // agent's id so the resulting SP.{proxy}.{agent}.{pid}
+                    // pipe lands in this agent's routing partition. Worker
+                    // and proxy must agree on the agent_id baked into the
+                    // pipe name; passing the same value in both the claim
+                    // payload (worker uses it to rebuild the pipe) and the
+                    // pipe name we wait on keeps them aligned.
+                    newPipeName = GetPipeName(agentId, pid.Value);
+                    bool claimed = false;
+                    try
                     {
-                        w.WriteString("type", "claim");
-                        w.WriteNumber("proxy_pid", ProxyPid);
-                        w.WriteString("proxy_version", ProxyVersion);
-                        w.WriteString("agent_id", agentId);
-                        w.WriteString("title", displayNameNew);
-                    }, TimeSpan.FromSeconds(3));
+                        var claimResponse = await SendPipeRequestAsync(pipe, w =>
+                        {
+                            w.WriteString("type", "claim");
+                            w.WriteNumber("proxy_pid", ProxyPid);
+                            w.WriteString("proxy_version", ProxyVersion);
+                            w.WriteString("agent_id", agentId);
+                            w.WriteString("title", displayNameNew);
+                        }, TimeSpan.FromSeconds(3));
 
-                    // Worker refused claim because our proxy is strictly newer than it
-                    // (pipe protocol may be incompatible). Skip this orphan — the worker
-                    // has marked itself obsolete and stopped serving pipes, but its shell
-                    // is still alive for the human user.
-                    if (claimResponse.TryGetProperty("status", out var claimStatus)
-                        && claimStatus.GetString() == "obsolete")
+                        // Anything but "ok" is a refusal: "obsolete" (our
+                        // proxy is newer than the worker, whose pipe protocol
+                        // may differ; it stops serving and leaves the shell to
+                        // the user) or "owned" (a live proxy holds it, #14).
+                        var claimStatus = claimResponse.TryGetProperty("status", out var cs) ? cs.GetString() : null;
+                        if (claimStatus == "ok")
+                        {
+                            await WaitForPipeReadyAsync(newPipeName, TimeSpan.FromSeconds(5));
+                            claimed = true;
+                        }
+                    }
+                    catch { }
+
+                    // A claim that did not complete is not ownership: never
+                    // fall back to the unowned pipe (#14). If the worker did
+                    // switch, its owned pipe is found on a later search.
+                    if (!claimed)
                     {
+                        lock (_lock) _pidToTitle.Remove(pid.Value);
                         continue;
                     }
-
-                    await WaitForPipeReadyAsync(newPipeName, TimeSpan.FromSeconds(5));
                 }
-                catch { newPipeName = pipe; }
 
                 lock (_lock)
                 {
@@ -1868,41 +1930,12 @@ public class ConsoleManager
                 // user-command finish events.
                 if (!hasCached) continue;
 
-                var cachedResp = await SendPipeRequestAsync(pipe,
-                    w => w.WriteString("type", "get_cached_output"),
-                    TimeSpan.FromSeconds(5));
-
-                var cacheStatus = cachedResp.TryGetProperty("status", out var cs) ? cs.GetString() : null;
-                if (cacheStatus != "ok") continue;
-                if (!cachedResp.TryGetProperty("results", out var resultsProp)
-                    || resultsProp.ValueKind != JsonValueKind.Array)
-                    continue;
-
-                var consoleInfo = _consoles.GetValueOrDefault(pid.Value);
-                var displayName = consoleInfo?.DisplayName ?? $"#{pid.Value}";
-
-                // A single console's cache may hold multiple entries if
-                // sequential commands each flipped to cache mode without
-                // an intervening drain — preserve them all, in order, so
-                // the AI sees the full history on the next tool call.
-                foreach (var entry in resultsProp.EnumerateArray())
-                {
-                    var drained = new ExecuteResult
-                    {
-                        Pid = pid.Value,
-                        Output = entry.TryGetProperty("output", out var o) ? o.GetString() ?? "" : "",
-                        ExitCode = entry.TryGetProperty("exitCode", out var e) ? e.GetInt32() : 0,
-                        Duration = entry.TryGetProperty("duration", out var d) ? d.GetString() ?? "0" : "0",
-                        Command = entry.TryGetProperty("command", out var c) ? c.GetString() : null,
-                        DisplayName = displayName,
-                        ShellFamily = consoleInfo?.ShellFamily,
-                        Cwd = entry.TryGetProperty("cwd", out var w) ? w.GetString() : null,
-                        StatusLine = entry.TryGetProperty("statusLine", out var sl) ? sl.GetString() : null,
-                        SpillFilePath = entry.TryGetProperty("spillFilePath", out var sp) ? sp.GetString() : null,
-                    };
-                    ReadOscExtensionFields(entry, drained);
-                    results.Add(drained);
-                }
+                // A console's cache may hold several entries (sequential
+                // commands that each flipped to cache mode); all of them
+                // come back, in order.
+                var drainedList = await DrainCachedOutputAsync(pipe, pid.Value);
+                if (drainedList.Count == 0) continue;
+                results.AddRange(drainedList);
                 UnmarkPipeBusy(agentId, pid.Value);
             }
             catch { }
@@ -2166,34 +2199,9 @@ public class ConsoleManager
 
                     if (!hasCached) continue;
 
-                    var cachedResp = await SendPipeRequestAsync(pipeName,
-                        w => w.WriteString("type", "get_cached_output"),
-                        TimeSpan.FromSeconds(5));
-
-                    var cacheStatus = cachedResp.TryGetProperty("status", out var cs) ? cs.GetString() : null;
-                    if (cacheStatus != "ok") continue;
-                    if (!cachedResp.TryGetProperty("results", out var resultsProp)
-                        || resultsProp.ValueKind != JsonValueKind.Array)
-                        continue;
-
-                    var info2 = _consoles.GetValueOrDefault(pid);
-                    var displayName2 = info2?.DisplayName ?? $"#{pid}";
-                    foreach (var entry in resultsProp.EnumerateArray())
-                    {
-                        completed.Add(new ExecuteResult
-                        {
-                            Pid = pid,
-                            Output = entry.TryGetProperty("output", out var o) ? o.GetString() ?? "" : "",
-                            ExitCode = entry.TryGetProperty("exitCode", out var e) ? e.GetInt32() : 0,
-                            Duration = entry.TryGetProperty("duration", out var d) ? d.GetString() ?? "0" : "0",
-                            Command = entry.TryGetProperty("command", out var c) ? c.GetString() : null,
-                            DisplayName = displayName2,
-                            ShellFamily = info2?.ShellFamily,
-                            Cwd = entry.TryGetProperty("cwd", out var w) ? w.GetString() : null,
-                            StatusLine = entry.TryGetProperty("statusLine", out var sl) ? sl.GetString() : null,
-                            SpillFilePath = entry.TryGetProperty("spillFilePath", out var sp) ? sp.GetString() : null,
-                        });
-                    }
+                    var drainedList = await DrainCachedOutputAsync(pipeName, pid);
+                    if (drainedList.Count == 0) continue;
+                    completed.AddRange(drainedList);
                     UnmarkPipeBusy(agentId, pid);
                     busyPids.RemoveAt(i);
                 }

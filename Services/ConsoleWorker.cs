@@ -66,7 +66,7 @@ public class ConsoleWorker
     private string _pipeName;
     private readonly string _unownedPipeName;
     private int _proxyPid;
-    private TaskCompletionSource<string>? _claimTcs;
+    private volatile TaskCompletionSource<string>? _claimTcs;
     private readonly string _shell;
     private readonly string _cwd;
     /// <summary>
@@ -672,13 +672,15 @@ public class ConsoleWorker
         // the proxy dies, both owned instances are cancelled and the
         // unowned pipe keeps running for re-claim by another proxy.
         const int OwnedListenerCount = 2;
+        // The unowned pipe runs for the worker's whole life (one listener,
+        // not one more per re-claim); it serves only discovery and claim.
+        var unownedTask = RunPipeServerAsync(_unownedPipeName, ct, unowned: true);
         while (!ct.IsCancellationRequested && !_obsolete)
         {
             using var ownedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var ownedTasks = new Task[OwnedListenerCount];
             for (int i = 0; i < OwnedListenerCount; i++)
-                ownedTasks[i] = RunPipeServerAsync(_pipeName, ownedCts.Token);
-            var unownedTask = RunPipeServerAsync(_unownedPipeName, ct);
+                ownedTasks[i] = RunPipeServerAsync(_pipeName, ownedCts.Token, unowned: false);
             var monitorTask = MonitorParentProxyAsync(ct);
 
             // Wait for proxy death, shell exit, or external cancellation.
@@ -700,7 +702,9 @@ public class ConsoleWorker
             await Task.WhenAll(ownedTasks).ContinueWith(_ => { });
 
             // Wait for re-claim via unowned pipe (blocks until _claimTcs is set)
-            _claimTcs = new TaskCompletionSource<string>();
+            // Continuations run off this thread: HandleClaim finishes its
+            // bookkeeping before the main loop moves on.
+            _claimTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             Console.Title = $"#{Environment.ProcessId} ~~~~";
             Log("Proxy died, waiting for re-claim on unowned pipe...");
 
@@ -2403,7 +2407,8 @@ public class ConsoleWorker
 
     // --- Named Pipe server ---
 
-    private async Task RunPipeServerAsync(string pipeName, CancellationToken ct)
+    // unowned: the SP.{consolePid} pipe any same-user process can reach.
+    private async Task RunPipeServerAsync(string pipeName, CancellationToken ct, bool unowned)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -2451,7 +2456,7 @@ public class ConsoleWorker
             try
             {
                 var request = await ReadMessageAsync(server, ct);
-                var response = await HandleRequestAsync(request, ct);
+                var response = await HandleRequestAsync(request, ct, unowned);
                 await WriteMessageAsync(server, response, ct);
             }
             catch (IOException)
@@ -2478,11 +2483,18 @@ public class ConsoleWorker
         return SerializeResponse(w => w.WriteString("status", "ok"));
     }
 
-    private async Task<JsonElement> HandleRequestAsync(JsonElement request, CancellationToken ct)
+    // Requests the unowned pipe serves: finding a console (get_status, ping)
+    // and claiming it. Running commands, reading the screen and typing go
+    // only through the owned pipe of the proxy that holds the console (#14).
+    private static readonly HashSet<string> UnownedPipeRequests = new() { "get_status", "ping", "claim" };
+
+    private async Task<JsonElement> HandleRequestAsync(JsonElement request, CancellationToken ct, bool unowned)
     {
         var type = request.TryGetProperty("type", out var typeProp) ? typeProp.GetString() : null;
         if (type == null)
             return SerializeResponse(w => w.WriteString("error", "Missing 'type' field in request"));
+        if (unowned && !UnownedPipeRequests.Contains(type))
+            return SerializeResponse(w => w.WriteString("error", $"'{type}' is not served on the unowned pipe; claim the console first"));
 
         return type switch
         {
@@ -2530,7 +2542,7 @@ public class ConsoleWorker
             "send_input" => await HandleSendInputAsync(request, ct),
             "set_title" => HandleSetTitle(request),
             "display_banner" => await HandleDisplayBannerAsync(request, ct),
-            "claim" => HandleClaim(request),
+            "claim" => HandleClaim(request, unowned),
             "ping" => SerializeResponse(w => w.WriteString("status", "ok")),
             // The proxy's client cancelled the execute_command call that is
             // waiting on the running command: detach it so its result goes
@@ -3751,6 +3763,25 @@ public class ConsoleWorker
             w.WriteNumber("truncatedErrorCount", r.TruncatedErrorCount);
     }
 
+    /// <summary>
+    /// Most bytes one cache-drain response may take, leaving room under
+    /// <see cref="PipeFraming.MaxFrameBytes"/> for the envelope. Settable
+    /// for tests.
+    /// </summary>
+    internal long CacheDrainBudgetBytes { get; set; } = PipeFraming.MaxFrameBytes - 1024 * 1024;
+
+    // Upper bound on an entry's serialized size: JSON escaping can turn a
+    // char into up to 6 bytes (\u001b for ESC, common in SGR colors), plus
+    // the field names and numbers.
+    private static long EstimateDrainBytes(CommandResult r)
+    {
+        long chars = (r.Output?.Length ?? 0) + (r.StatusLine?.Length ?? 0) + (r.Command?.Length ?? 0)
+            + (r.Cwd?.Length ?? 0) + (r.Duration?.Length ?? 0) + (r.SpillFilePath?.Length ?? 0);
+        if (r.ErrorMessages != null)
+            foreach (var m in r.ErrorMessages) chars += m.Length + 4;
+        return 6 * chars + 1024;
+    }
+
     private JsonElement HandleGetCachedOutput()
     {
         // Drain snapshot under _cacheLock, then release spill leases so the
@@ -3759,18 +3790,35 @@ public class ConsoleWorker
         // serialization so a crash between drain and serialize doesn't
         // leak the files (they stay in _liveSpillPaths and the cleanup
         // predicate still honours them).
+        // The response must fit in one pipe frame (#14): take entries from
+        // the front while their estimated size fits CacheDrainBudgetBytes
+        // (always at least one), remove only those, and say `more: true`
+        // when entries are left for the proxy's next request. Entries that
+        // don't fit are never dropped.
         List<CachedCommandResult> snapshot;
+        bool more;
         lock (_cacheLock)
         {
             if (_cachedResults.Count == 0)
                 return SerializeResponse(w => w.WriteString("status", "no_cache"));
-            snapshot = new List<CachedCommandResult>(_cachedResults);
-            _cachedResults.Clear();
+            long total = 0;
+            int take = 0;
+            while (take < _cachedResults.Count)
+            {
+                long size = EstimateDrainBytes(_cachedResults[take].Result);
+                if (take > 0 && total + size > CacheDrainBudgetBytes) break;
+                total += size;
+                take++;
+            }
+            snapshot = _cachedResults.GetRange(0, take);
+            _cachedResults.RemoveRange(0, take);
+            more = _cachedResults.Count > 0;
         }
 
         var response = SerializeResponse(w =>
         {
             w.WriteString("status", "ok");
+            w.WriteBoolean("more", more);
             w.WriteStartArray("results");
             foreach (var entry in snapshot)
             {
@@ -3790,7 +3838,7 @@ public class ConsoleWorker
             w.WriteEndArray();
         });
 
-        // Release spill leases — the proxy now owns these paths (the
+        // Release spill leases of the entries sent — the proxy now owns these paths (the
         // consumer either reads them inline or deletes them explicitly).
         //
         // Deliberately NOT calling TriggerSpillCleanup here: the drain
@@ -3852,6 +3900,23 @@ public class ConsoleWorker
     /// cache-contract assertions. Test-only.
     /// </summary>
     internal JsonElement TestDrainCachedOutput() => HandleGetCachedOutput();
+
+    /// <summary>
+    /// Route a request as the pipe server would, as if it arrived on the
+    /// unowned pipe (<paramref name="unowned"/>) or the owned one. Test-only.
+    /// </summary>
+    internal Task<JsonElement> TestHandleRequestAsync(JsonElement request, bool unowned)
+        => HandleRequestAsync(request, CancellationToken.None, unowned);
+
+    /// <summary>
+    /// Put the worker in the state it is in after its proxy died: waiting for
+    /// a claim. Returns the task the main loop would await. Test-only.
+    /// </summary>
+    internal Task<string> TestBeginAwaitingClaim()
+    {
+        _claimTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _claimTcs.Task;
+    }
 
     /// <summary>
     /// Snapshot of the live-lease set for cleanup-protection tests.
@@ -4300,18 +4365,27 @@ public class ConsoleWorker
     }
 
     /// <summary>
-    /// Handle claim request from a new proxy. Constructs a new owned pipe name
-    /// and signals the main loop to start serving it.
+    /// Handle a claim from a new proxy. Accepted only on the unowned pipe and
+    /// only while the worker waits to be re-claimed (its proxy died): a
+    /// console held by a live proxy answers "owned" and changes nothing
+    /// (#14). Ownership is committed first (the main loop's
+    /// <see cref="_claimTcs"/>), so of two racing claimants only one wins,
+    /// and only the winner's claim retitles the console and clears its
+    /// recent-output ring.
     /// </summary>
-    private JsonElement HandleClaim(JsonElement request)
+    private JsonElement HandleClaim(JsonElement request, bool unowned)
     {
-        var proxyPid = request.TryGetProperty("proxy_pid", out var pp) ? pp.GetInt32() : 0;
-        var agentId = request.TryGetProperty("agent_id", out var ai) ? ai.GetString() : "default";
+        var proxyPid = request.TryGetProperty("proxy_pid", out var pp) && pp.ValueKind == JsonValueKind.Number ? pp.GetInt32() : 0;
+        var agentId = request.TryGetProperty("agent_id", out var ai) ? ai.GetString() ?? "default" : "default";
         var title = request.TryGetProperty("title", out var tp) ? tp.GetString() : null;
         var proxyVersionStr = request.TryGetProperty("proxy_version", out var vp) ? vp.GetString() : null;
 
         if (proxyPid == 0)
             return SerializeResponse(w => { w.WriteString("status", "error"); w.WriteString("error", "proxy_pid required"); });
+
+        var claimTcs = _claimTcs;
+        if (!unowned || claimTcs == null || claimTcs.Task.IsCompleted)
+            return SerializeResponse(w => w.WriteString("status", "owned"));
 
         // Version check: if the calling proxy is strictly newer than this worker,
         // the pipe protocol may have changed in incompatible ways. Refuse the claim,
@@ -4321,7 +4395,14 @@ public class ConsoleWorker
             && Version.TryParse(proxyVersionStr, out var proxyVer)
             && proxyVer > _myVersion)
         {
+            // _obsolete first: the main loop's catch checks it when the claim
+            // fails with "obsolete".
             _obsolete = true;
+            if (!claimTcs.TrySetException(new InvalidOperationException("obsolete")))
+            {
+                _obsolete = false;
+                return SerializeResponse(w => w.WriteString("status", "owned"));
+            }
             _desiredTitle = $"#{Environment.ProcessId} (obsolete v{_myVersion.ToString(3)})";
             Console.Title = _desiredTitle;
             // Show a prominent banner so the human user understands what happened:
@@ -4331,7 +4412,6 @@ public class ConsoleWorker
                 $"A newer proxy (v{proxyVer}) tried to re-claim this console. The shell is still available for you to use directly, but AI commands via MCP will no longer route here. Close the window when you're done.",
                 isReuse: true);
             Log($"Claim refused: proxy v{proxyVer} > worker v{_myVersion}. Marking obsolete.");
-            _claimTcs?.TrySetException(new InvalidOperationException("obsolete"));
             return SerializeResponse(w =>
             {
                 w.WriteString("status", "obsolete");
@@ -4340,6 +4420,12 @@ public class ConsoleWorker
         }
 
         var newPipeName = $"{ConsoleManager.PipePrefix}.{proxyPid}.{agentId}.{Environment.ProcessId}";
+
+        // Commit ownership before any side effect: the main loop starts the
+        // new owned pipe. A claimant that lost the race gets "owned".
+        if (!claimTcs.TrySetResult(newPipeName))
+            return SerializeResponse(w => w.WriteString("status", "owned"));
+
         if (title != null) Console.Title = title;
 
         // Propagate the proxy-supplied display name (sent in the claim's
@@ -4360,9 +4446,6 @@ public class ConsoleWorker
         // bytes as the new proxy issues commands.
         _tracker.ClearRecentOutput();
 
-        // Signal the main loop to start the new owned pipe
-        _claimTcs?.TrySetResult(newPipeName);
-
         return SerializeResponse(w => { w.WriteString("status", "ok"); w.WriteString("pipe", newPipeName); });
     }
 
@@ -4373,46 +4456,13 @@ public class ConsoleWorker
         return parts.Length >= 2 && int.TryParse(parts[1], out var pid) ? pid : 0;
     }
 
-    // --- Pipe protocol (length-prefixed JSON) ---
-
-    // Sanity ceiling for an inbound pipe frame. Real messages are
-    // request/response JSON capped well under this; a length prefix
-    // outside [0, MaxPipeFrameBytes] is either a torn frame or a buggy
-    // proxy, and unconditionally allocating `new byte[len]` from a
-    // negative or multi-GiB length would just OOM the worker.
-    private const int MaxPipeFrameBytes = 64 * 1024 * 1024;
+    // --- Pipe protocol (length-prefixed JSON, see PipeFraming) ---
 
     private static async Task<JsonElement> ReadMessageAsync(Stream stream, CancellationToken ct)
-    {
-        var lenBuf = new byte[4];
-        await ReadExactAsync(stream, lenBuf, ct);
-        var len = BitConverter.ToInt32(lenBuf);
-        if ((uint)len > MaxPipeFrameBytes)
-            throw new IOException($"Pipe frame length {len} out of range (0..{MaxPipeFrameBytes})");
-        var msgBuf = new byte[len];
-        await ReadExactAsync(stream, msgBuf, ct);
-        return PipeJson.ParseElement(msgBuf);
-    }
+        => PipeJson.ParseElement(await PipeFraming.ReadFrameAsync(stream, ct));
 
-    private static async Task WriteMessageAsync(Stream stream, JsonElement message, CancellationToken ct)
-    {
-        var msgBytes = PipeJson.ElementToBytes(message);
-        var lenBytes = BitConverter.GetBytes(msgBytes.Length);
-        await stream.WriteAsync(lenBytes, ct);
-        await stream.WriteAsync(msgBytes, ct);
-        await stream.FlushAsync(ct);
-    }
-
-    private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
-    {
-        int offset = 0;
-        while (offset < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
-            if (read == 0) throw new IOException("Pipe closed");
-            offset += read;
-        }
-    }
+    private static Task WriteMessageAsync(Stream stream, JsonElement message, CancellationToken ct)
+        => PipeFraming.WriteFrameAsync(stream, PipeJson.ElementToBytes(message), ct);
 
     private static string EscapeForLog(string s)
     {

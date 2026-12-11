@@ -14,6 +14,14 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **The saved output file holds the whole output, however long.** Past 100k lines (and, since v0.15.2, past 8M characters) only the last part was kept. Output is now rendered while the command runs: lines that scroll off the screen are final and go straight to the saved file (through a private scratch file past the first 1M characters), so a 300,000-line or 10M-character output is saved in full under `Full output saved to`. The file is capped at about 32M characters; past that the header says how much was not saved, and the preview still shows the end. Saved files also have a total budget now: past 512 MB the oldest go first (only files older than 10 minutes, so a result not yet picked up survives), besides the existing 2-hour sweep. ([#16](https://github.com/yotsuda/SplashShell/issues/16))
 - **A console that never shows a recognized prompt now says so, and is no longer used.** `start_console` failed with a bare `An error occurred invoking 'start_console'` after 30 s, the console stayed registered, and the next `execute_command` was routed to it and hung. Now the result explains that splashshell never saw the prompt (with the pattern a regex adapter waits for), the console is dropped from splashshell's list so nothing is sent to it, and its window stays open for the user. `execute_command` that started such a console reports the same and that the command was not run. ([#26](https://github.com/yotsuda/SplashShell/issues/26))
 
+### Security
+
+- **Pipe protocol hardening.** Defense in depth between the proxy and its console workers. splashshell trusts processes of the same user (the README now spells out this trust model; other users were shut out in v0.15.1); these changes narrow what a misbehaving or mistaken peer can do. ([#14](https://github.com/yotsuda/SplashShell/issues/14))
+  - Every message's length is checked (1 byte to 64 MiB) before anything is allocated, by the proxy, the worker and the test client alike; the proxy used to allocate whatever length the peer sent. The one response that can grow large, the drain of cached results, is split to stay under the limit, and entries that don't fit stay queued for the next request instead of being lost.
+  - Waiting for a new or re-claimed console reads the whole ping reply and needs `status: ok`, and keeps to its deadline; it used to accept any 4 bytes and could wait forever on a silent peer.
+  - A claim that does not complete is not used: the proxy no longer falls back to the console's unowned pipe.
+  - The unowned pipe, which lets a new proxy re-claim a console after its old proxy exited, now answers only status, ping and claim, not commands, screen reads or typing. A console held by a running proxy refuses claims, and a claim takes effect (title, cleared recent output) only once it has won.
+
 ## [0.15.2] - 2026-12-08
 
 ### Fixed
