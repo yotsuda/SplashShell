@@ -75,6 +75,41 @@ public class ConsoleManagerTests
         Assert(manager.CollectCachedOutputsAsync(keptAgent).GetAwaiter().GetResult().Count == 2,
             "results drained by a call that was cancelled too are kept again");
 
+        // More consoles than the category has names: no name is given twice.
+        var names = Enumerable.Range(1, 40).Select(i => manager.AssignConsoleName(900_000 + i).Split(' ', 2)[1]).ToList();
+        Assert(names.Distinct().Count() == names.Count, $"console names are unique ({string.Join(",", names.Take(20))}, ...)");
+
+        // The orphan search meets this proxy's own consoles on their unowned
+        // pipes; another agent must not get them.
+        {
+            var pid = Environment.ProcessId;
+            var pipe = $"SP.{pid}";
+            manager.TestRegisterConsole(pid, pipe, "Opal", "pwsh", "pwsh", "A");
+            using var cts = new CancellationTokenSource();
+            var server = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    using var s = new System.IO.Pipes.NamedPipeServerStream(pipe, System.IO.Pipes.PipeDirection.InOut,
+                        System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances, System.IO.Pipes.PipeTransmissionMode.Byte,
+                        System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+                    try
+                    {
+                        await s.WaitForConnectionAsync(cts.Token);
+                        await PipeFraming.ReadFrameAsync(s, cts.Token);
+                        await PipeFraming.WriteFrameAsync(s, System.Text.Encoding.UTF8.GetBytes("{\"status\":\"standby\"}"), cts.Token);
+                    }
+                    catch { }
+                }
+            });
+            Assert(manager.TryFindInPipesAsync([pipe], "sa-1", "pwsh").GetAwaiter().GetResult() is null,
+                "a sub-agent is not given another agent's console");
+            Assert(manager.TryFindInPipesAsync([pipe], "A", "pwsh").GetAwaiter().GetResult()?.Pid == pid,
+                "the owner finds its own standby console");
+            cts.Cancel();
+            try { server.Wait(3000); } catch { }
+        }
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }

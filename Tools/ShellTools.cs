@@ -161,7 +161,7 @@ public class ShellTools
         string? banner = null,
         [Description("Do NOT specify this parameter unless explicitly needed. Forces a new console launch instead of reusing an existing standby. The reason text is displayed in the console as yellow text.")]
         string? reason = null,
-        [Description("Set true for sub-agent isolation. Returns an agent_id for subsequent calls.")]
+        [Description("Set true for sub-agent isolation. Returns an agent_id for subsequent calls, and opens a console for it when shell, cwd, banner or reason is given too.")]
         bool is_subagent = false,
         [Description("Agent ID for sub-agent console isolation.")]
         string? agent_id = null,
@@ -172,7 +172,11 @@ public class ShellTools
         if (is_subagent && string.IsNullOrEmpty(agent_id))
         {
             var newId = consoleManager.AllocateSubAgentId();
-            return $"Sub-agent allocated: {newId}. Use this agent_id in subsequent calls.";
+            var allocated = $"Sub-agent allocated: {newId}. Use this agent_id in subsequent calls.";
+            if (shell == null && cwd == null && banner == null && reason == null) return allocated;
+            // The call says which console to open too: open it for the new agent.
+            return allocated + "\n" + await StartConsole(consoleManager, shell, cwd, banner, reason,
+                is_subagent: false, agent_id: newId, cancellationToken);
         }
 
         ConsoleManager.StartConsoleResult result;

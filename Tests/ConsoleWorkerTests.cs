@@ -49,6 +49,14 @@ public class ConsoleWorkerTests
         Assert(ConsoleWorker.RestoreEmoji($"a{bad}\na{bad}", () => "a😀\na🎉") == "a😀\na🎉", "peek: look-alike rows pair up in order");
         Assert(ConsoleWorker.RestoreEmoji($"a{bad}b", () => "a😀c") == $"a{bad}b", "peek: a row with no match stays");
 
+        Assert(EchoStripper.Strip("select 1;select 2;\n1\n2", "select 1;\nselect 2;\r", "\r") == "1\n2",
+            "echo: a multi-line payload shown without its line breaks is stripped");
+
+        // Timed-out command's output so far
+        var esc = ((char)27).ToString();
+        Assert(ConsoleWorker.RenderPartialOutput("step 1\r\n10%\r20%\r\n", () => "SCREEN") == "step 1\n20%", "partial: lines are rendered");
+        Assert(ConsoleWorker.RenderPartialOutput($"{esc}[?1049h{esc}[H{esc}[Ktext", () => "SCREEN\n") == "SCREEN", "partial: a drawn screen is shown as it stands");
+
         // Multi-line cmd batch
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         int fileNo = 0;

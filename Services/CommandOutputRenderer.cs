@@ -216,6 +216,11 @@ internal sealed class CommandOutputRenderer
                 LoadSnapshotRow(row.Cells, grid[r]);
                 row.ContinuedFromAbove = r < sw.Length && sw[r];
                 row.BaselineCells = row.Cells.ToArray();
+                row.OpenBlank = !baseline.UseAlternate && r > baseline.Row && LastNonBlankIndex(row.BaselineCells) < 0;
+                // Its wrap mark is left over from something erased since
+                // (the echo of a multi-line pwsh command fills rows with
+                // spaces), and would join this command's lines together.
+                if (row.OpenBlank) row.ContinuedFromAbove = false;
             }
             _screen.Add(row);
         }
@@ -404,7 +409,9 @@ internal sealed class CommandOutputRenderer
     private RowText MakeRowText(Row row)
     {
         if (!RowDiffersFromBaseline(row))
-            return new RowText(null, null, row.ContinuedFromAbove, true, false, false);
+            return row.OpenBlank
+                ? new RowText("", "", false, true, false, false)
+                : new RowText(null, null, row.ContinuedFromAbove, true, false, false);
         var full = RenderRow(row, trim: false);
         var trimmed = RenderRow(row, trim: true);
         return new RowText(full, trimmed == full ? full : trimmed, row.ContinuedFromAbove,
@@ -500,6 +507,12 @@ internal sealed class CommandOutputRenderer
         // Snapshot of cells when this row was loaded from the baseline.
         // Null for rows the command's output created (always output).
         public Cell[]? BaselineCells;
+
+        // An empty baseline row below the command's starting row. Left
+        // untouched between two output rows, it is a blank line of the
+        // output: ConPTY sends blank lines as a cursor move over the rows,
+        // not as line feeds.
+        public bool OpenBlank;
     }
 
     // EndsWithPad: the row fills the screen width and its last cell is a

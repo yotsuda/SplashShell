@@ -22,6 +22,13 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **`peek_console` shows emoji in the running command's output (Windows).** They came out as `�`.
 - **`wait_for_completion` lists a busy console once**, not twice.
 - **`write_file` and `edit_file` refuse text the file's encoding cannot hold.** An emoji written to a Shift-JIS file silently became `??` while the reply showed it as written. `search_files` now explains an invalid regular expression instead of failing with a bare error.
+- **Blank lines in the output are kept.** Until the output was long enough to scroll the screen, blank lines between two output lines were dropped, so a short file printed with `cat` came back without them. After a multi-line pwsh command, two output lines could also come back joined into one.
+- **A sub-agent no longer gets another agent's console.** The search for consoles left behind by an earlier proxy also met this proxy's own, and handed an idle one to whichever agent asked. `start_console` with `is_subagent` also opens the console it describes (`shell`, `cwd`, …) now, instead of ignoring those.
+- **A `cd` in a command that timed out is not blamed on the user.** The next command was not run, with `User changed cwd in console …`. The result of the earlier command is now taken first, and the next command runs in the same console instead of another one.
+- **The output so far of a timed-out command is readable.** It was the raw stream, so `less` or a TUI came back as escape codes; now it is the screen as it stands, or the rendered lines. The internal call line of a multi-line Python or Node command is left out.
+- **A console window that settles to another width while the shell starts gets its output wrapped correctly.** The shell kept the first width (120 columns in a window of 118), so long lines broke in the wrong place.
+- **sqlite3 and other shells that report no cwd run the command that started them**, instead of asking for it to be sent again, and a multi-line command's own text is no longer repeated at the start of its result.
+- **Two open consoles no longer share a name.** The names are taken from a list of 10 to 15 and started over once it ran out, so `peek_console` and `send_input` could not tell the two apart by name.
 
 ### Security
 

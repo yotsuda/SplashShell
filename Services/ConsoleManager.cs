@@ -283,17 +283,28 @@ public class ConsoleManager
     /// <summary>
     /// Assigns a console name from the category and returns display name like "#12345 Sparrow".
     /// </summary>
-    private string AssignConsoleName(int pid)
+    internal string AssignConsoleName(int pid)
     {
         lock (_lock)
         {
             if (_pidToTitle.TryGetValue(pid, out var existing))
                 return existing;
 
-            if (_nameQueue.Count == 0)
-                RefillNames();
-
-            var name = _nameQueue.Dequeue();
+            // The category has 10 to 15 names, taken in turn. One still in use
+            // is skipped, since a console can be selected by name; when all
+            // are in use, they get a number.
+            var inUse = _pidToTitle.Values.Select(t => t[(t.IndexOf(' ') + 1)..]).ToHashSet(StringComparer.Ordinal);
+            string? name = null;
+            for (int round = 1; name == null; round++)
+            {
+                for (int i = 0; name == null && i < Categories[_categoryIndex].Words.Length; i++)
+                {
+                    if (_nameQueue.Count == 0) RefillNames();
+                    var candidate = _nameQueue.Dequeue();
+                    if (round > 1) candidate += $"-{round}";
+                    if (!inUse.Contains(candidate)) name = candidate;
+                }
+            }
             var title = $"#{pid} {name}";
             _pidToTitle[pid] = title;
             return title;
@@ -612,17 +623,22 @@ public class ConsoleManager
                         w => w.WriteString("type", "get_status"), TimeSpan.FromSeconds(3));
                     sourceCwd = statusResp.TryGetProperty("cwd", out var cwdProp) ? cwdProp.GetString() : null;
                     var statusStr = statusResp.TryGetProperty("status", out var stProp) ? stProp.GetString() : null;
-                    // "completed" = the worker has one or more cached results from
-                    // earlier flipped commands that haven't been drained yet. Routing
-                    // away here isn't strictly required — RegisterCommand no longer
-                    // clears _cachedResults and AppendCachedOutputs drains it at the
-                    // tail of this tool call — but surfacing those results in the
-                    // same response as a brand-new inline execute would conflate
-                    // two unrelated command histories. Stay conservative: treat
-                    // completed as busy for routing purposes so the fresh execute
-                    // lands on a sibling console and the cached results drain
-                    // cleanly on their own line.
                     activeBusy = statusStr == "busy" || statusStr == "completed";
+                    // "completed" = idle, with results of earlier timed-out
+                    // commands not yet drained. Take them now, for delivery
+                    // with this tool call's response as their own entries:
+                    // that also records the cwd those commands left behind,
+                    // which would otherwise look like the user's doing, and
+                    // this command can run in the same console.
+                    if (statusStr == "completed")
+                    {
+                        var late = await DrainCachedOutputAsync(sourcePipe, initialActivePid);
+                        if (late.Count > 0)
+                        {
+                            KeepUndelivered(agentId, late);
+                            activeBusy = false;
+                        }
+                    }
                 }
                 catch { }
             }
@@ -894,12 +910,14 @@ public class ConsoleManager
                     GetOrCreateAgentState(agentId).ShellCwd.TryGetValue(targetShellPath, out storedShellCwd);
             }
 
-            if (autoStarted && !string.IsNullOrEmpty(storedShellCwd))
+            if (autoStarted)
             {
                 // The console was just started here and is already at the
-                // cwd recorded for it: no cd, and say where it opened.
+                // cwd recorded for it (none for a REPL that reports no cwd):
+                // no cd, and say where it opened.
                 var startedDisplay = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
-                routingNotice ??= $"Note: started {startedDisplay} (shell={targetShellFamily}) in '{storedShellCwd}'.";
+                var startedAt = string.IsNullOrEmpty(storedShellCwd) ? "" : $" in '{storedShellCwd}'";
+                routingNotice ??= $"Note: started {startedDisplay} (shell={targetShellFamily}){startedAt}.";
                 return new ExecutionPlan(consolePid, pipeName, null, null, routingNotice, EarlyResult: null);
             }
 
@@ -1336,6 +1354,11 @@ public class ConsoleManager
             if (!(resp.TryGetProperty("more", out var more) && more.ValueKind == JsonValueKind.True))
                 break;
         }
+
+        // Where the agent's own commands left the console, so the next call
+        // does not take a `cd` in one of them for the user's.
+        var cwd = results.LastOrDefault(r => !string.IsNullOrEmpty(r.Cwd))?.Cwd;
+        if (cwd != null) UpdateConsoleInfo(pid, i => i.LastAiCwd = cwd);
         return results;
     }
 
@@ -1510,12 +1533,20 @@ public class ConsoleManager
         }
     }
 
-    private async Task<(int Pid, string DisplayName)?> TryFindInPipesAsync(IEnumerable<string> pipes, string agentId, string? shellPath = null)
+    internal async Task<(int Pid, string DisplayName)?> TryFindInPipesAsync(IEnumerable<string> pipes, string agentId, string? shellPath = null)
     {
         foreach (var pipe in pipes)
         {
             var pid = GetPidFromPipeName(pipe);
             if (!pid.HasValue || !IsProcessAlive(pid.Value)) continue;
+
+            // Every worker keeps its unowned pipe open, so the search for
+            // orphans sees this proxy's own consoles too. One that belongs to
+            // another agent is not up for grabs.
+            lock (_lock)
+            {
+                if (_consoles.TryGetValue(pid.Value, out var tracked) && tracked.OwnerAgentId != agentId) continue;
+            }
 
             try
             {

@@ -372,11 +372,35 @@ public static class CommandOutputRendererTests
             Assert(erased.Render() == "X> echo", "prompt: a rewritten prompt row is output whole");
         }
 
+        // Blank lines on rows that were empty before the command. ConPTY
+        // sends them as a cursor move (pwsh `'a'; ''; ''; 'b'`).
+        {
+            Assert(RenderNearTop("\x1b[?25la\x1b[5;1Hb\r\n\x1b[?25h") == "a\n\n\nb", "blank-lines: sent as a cursor move are kept");
+            Assert(RenderNearTop("a\r\n\r\nb\r\n") == "a\n\nb", "blank-lines: sent as line feeds are kept");
+            Assert(RenderNearTop("\r\n\r\na\r\n\x1b[9;1H") == "a", "blank-lines: dropped at the start and the end");
+            Assert(RenderAtBottom("a\r\n\r\nb\r\n") == "a\n\nb", "blank-lines: the same once the screen scrolls");
+            // Rows filled with wrapped spaces earlier, then left empty.
+            var spaces = "\x1b[3;1H" + new string(' ', 720) + "\x1b[2;1H";
+            Assert(RenderNearTop("a\r\nb\r\nc\r\n", before: spaces) == "a\nb\nc", "blank-lines: an old wrap mark on an empty row does not join lines");
+        }
+
         Console.WriteLine($"CommandOutputRenderer: {pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }
 
     // ---- helpers ----
+
+    // Render `output` on a fresh 30x120 screen: the prompt line at the top,
+    // empty rows below it.
+    private static string RenderNearTop(string output, string before = "")
+    {
+        var vt = new VtLiteState(30, 120);
+        vt.Feed("PS C:\\> stuff\r\n".AsSpan());
+        vt.Feed(before.AsSpan());
+        var renderer = new CommandOutputRenderer(vt.Snapshot());
+        renderer.Feed(output.AsSpan());
+        return renderer.Render();
+    }
 
     // Render `output` as a command's output on a 30x120 screen whose
     // prompt line is the bottom row, the cursor on it after the command

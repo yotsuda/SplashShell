@@ -279,6 +279,14 @@ internal static class EchoStripper
         int ci = 0;
         while (ci < sentInput.Length && oi < output.Length)
         {
+            // Line breaks inside a multi-line payload are skipped on both
+            // sides: the console may show them or not (sqlite3 does not).
+            if (sentInput[ci] is '\r' or '\n')
+            {
+                ci++;
+                continue;
+            }
+
             var oc = output[oi];
             // ConPTY wraps long input echo at terminal width by injecting
             // CR/LF into the output stream — those bytes were never in the

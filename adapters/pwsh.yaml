@@ -129,6 +129,9 @@ tests:
       double 21
     # \A..\z: the command's own echo must not be part of the output.
     expect: '\A42\s*\z'
+  - name: blank_lines_kept
+    eval: "'a'; ''; ''; 'b'"
+    expect: '\Aa\n\n\nb\s*\z'
   - name: multiline_native_exit_code
     eval: |
       "日本語"

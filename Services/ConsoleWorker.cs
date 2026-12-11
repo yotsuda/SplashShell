@@ -646,7 +646,7 @@ public class ConsoleWorker
         Log($"Shell ready, pipe={_pipeName}");
 
         // Monitor visible console window resizes and propagate to ConPTY
-        var resizeTask = ResizeMonitorLoop(ct);
+        var resizeTask = ResizeMonitorLoop(cols, rows, ct);
 
         // cmd has no preexec hook (no PROMPT-time access to %ERRORLEVEL%, no
         // way to fire OSC 633 C when the user starts a command), so the
@@ -1468,6 +1468,20 @@ public class ConsoleWorker
         }
     }
 
+    // Cursor positioning, or entry to the alternate screen: the output is a
+    // screen being drawn, not lines in order.
+    private static readonly System.Text.RegularExpressions.Regex ScreenDrawing = new(
+        @"\x1b\[(?:\d*;?\d*[Hf]|\?(?:1049|1047|47)h)",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// What a timed-out command has printed so far, made readable: the
+    /// screen as it stands for output that draws one (less, a TUI), the
+    /// rendered lines otherwise.
+    /// </summary>
+    internal static string RenderPartialOutput(string raw, Func<string> screen)
+        => ScreenDrawing.IsMatch(raw) ? screen().Trim('\r', '\n') : CommandOutputFinalizer.CleanString(raw);
+
     private const char ReplacementChar = (char)0xFFFD;
 
     /// <summary>
@@ -1567,14 +1581,15 @@ public class ConsoleWorker
     /// Poll the visible console window size and notify ConPTY when it changes.
     /// This keeps the shell's COLUMNS/LINES in sync with the actual window.
     /// </summary>
-    private async Task ResizeMonitorLoop(CancellationToken ct)
+    private async Task ResizeMonitorLoop(int lastCols, int lastRows, CancellationToken ct)
     {
-        int lastCols = 0, lastRows = 0;
-        try { lastCols = Console.WindowWidth; lastRows = Console.WindowHeight; } catch { }
-
-        while (!ct.IsCancellationRequested)
+        // Start from the size the PTY was created with, not the window's
+        // current one: the window can settle to another size while the shell
+        // starts (120 to 118 columns seen), and that change must not be
+        // missed. The first check runs before any command is accepted.
+        for (bool first = true; !ct.IsCancellationRequested; first = false)
         {
-            await Task.Delay(500, ct);
+            if (!first) await Task.Delay(500, ct);
             try
             {
                 int rawCols = Console.WindowWidth;
@@ -3229,7 +3244,9 @@ public class ConsoleWorker
                         inlineDelivery, ct);
                     if (raceResponse is JsonElement r) return r;
                 }
-                var partial = _tracker.GetCurrentCommandSnapshot();
+                var partial = RenderPartialOutput(_tracker.GetCurrentCommandSnapshot(), _tracker.GetRecentOutputSnapshot);
+                if (_adapter?.Output.InputEchoStrategy == "deterministic_byte_match")
+                    partial = EchoStripper.Strip(partial, CommandOutputFinalizer.ReplaceTempfilePaths(ptyPayload), enter);
                 return SerializeResponse(w =>
                 {
                     w.WriteString("output", "");
