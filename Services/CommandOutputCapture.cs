@@ -208,9 +208,10 @@ public sealed class CommandOutputCapture : IDisposable
 
     /// <summary>
     /// Mark the current <see cref="Length"/> as the command-start offset.
-    /// Safe to call more than once — last write wins, but tracker
-    /// callers only set this when they see the first OSC C of a
-    /// command.
+    /// Last write wins: a multi-line pwsh command emits OSC C a second
+    /// time after its echo, and only what follows is its output. A
+    /// renderer started at the earlier mark has seen the echo, so it is
+    /// dropped; the tracker starts a new one.
     /// </summary>
     public void MarkCommandStart()
     {
@@ -218,6 +219,9 @@ public sealed class CommandOutputCapture : IDisposable
         {
             ThrowIfDisposed();
             _commandStart = _totalChars;
+            (_renderer?.Sink as IDisposable)?.Dispose();
+            _renderer = null;
+            _rendering = false;
         }
     }
 

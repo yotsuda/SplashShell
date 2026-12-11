@@ -127,7 +127,21 @@ tests:
     eval: |
       function double { param($x) $x * 2 }
       double 21
-    expect: '^42$'
+    # \A..\z: the command's own echo must not be part of the output.
+    expect: '\A42\s*\z'
+  - name: multiline_native_exit_code
+    eval: |
+      "日本語"
+      cmd /c exit 3
+    expect: '\A日本語\s*\z'
+    expect_exit_code: 3
+    expect_error: true
+  - name: repeated_native_exit_code
+    # Same value as before this pipeline, so "did it change" cannot tell.
+    setup: cmd /c exit 7
+    eval: "cmd /c exit 7"
+    expect_exit_code: 7
+    expect_error: true
   - name: error_surfaces_nonzero_exit
     # Native non-zero exit propagates verbatim: $? is false AND
     # $LASTEXITCODE was updated BY THIS pipeline (the snapshot taken at

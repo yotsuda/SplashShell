@@ -102,8 +102,10 @@ public class FileTools
             output = content;
         }
 
+        if (CheckEncodable(output, enc) is { } encodeError) return Task.FromResult(encodeError);
+
         WithIORetry(() => File.WriteAllText(path, output, enc));
-        var lines = content.Count(c => c == '\n') + 1;
+        var lines = content.Count(c => c == '\n') + (content.Length > 0 && !content.EndsWith('\n') ? 1 : 0);
         return Task.FromResult($"Written {lines} lines to {path}");
     }
 
@@ -120,6 +122,7 @@ public class FileTools
         if (!File.Exists(path)) return Task.FromResult($"Error: File not found: {path}");
 
         var meta = FileMetadataHelper.DetectFileMetadata(path);
+        if (CheckEncodable(new_string, meta.Encoding) is { } encodeError) return Task.FromResult(encodeError);
 
         // Multi-line old_string still uses the whole-file path: a match that
         // spans lines can't be detected line-by-line, and a character-level
@@ -431,7 +434,9 @@ public class FileTools
         CancellationToken cancellationToken = default)
     {
         if (CheckDrivelessRootedPath(path) is { } pathError) return pathError;
-        var regex = GetSearchRegex(pattern);
+        Regex regex;
+        try { regex = GetSearchRegex(pattern); }
+        catch (ArgumentException ex) { return $"Error: {ex.Message} Escape special characters with a backslash to search for them literally."; }
         var basePath = path ?? Directory.GetCurrentDirectory();
         var results = new List<string>();
 
@@ -476,6 +481,29 @@ public class FileTools
     }
 
     // --- Helpers ---
+
+    /// <summary>
+    /// The encoder replaces a character the encoding does not have with `?`
+    /// without a word, so such text is refused before anything is written.
+    /// Returns the error text, or null.
+    /// </summary>
+    private static string? CheckEncodable(string text, Encoding encoding)
+    {
+        var strict = (Encoding)encoding.Clone();
+        strict.EncoderFallback = EncoderFallback.ExceptionFallback;
+        try
+        {
+            strict.GetByteCount(text);
+            return null;
+        }
+        catch (EncoderFallbackException ex)
+        {
+            int cp = ex.CharUnknownHigh != 0 ? char.ConvertToUtf32(ex.CharUnknownHigh, ex.CharUnknownLow) : ex.CharUnknown;
+            var shown = cp is >= 0xD800 and <= 0xDFFF ? "" : $"'{char.ConvertFromUtf32(cp)}' ";
+            return $"Error: {encoding.WebName} cannot hold {shown}(U+{cp:X4}). Nothing was written. "
+                 + "Use characters the encoding has, or convert the file with write_file and encoding=\"utf-8\".";
+        }
+    }
 
     /// <summary>
     /// On Windows, a path that starts with '/' or '\' but has no drive letter

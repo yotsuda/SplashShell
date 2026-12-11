@@ -37,6 +37,50 @@ public class ConsoleWorkerTests
         Assert(ConsoleWorker.UnescapeInput("a\\\\b") == "a\\b", "unescape: \\\\\\\\ → literal backslash");
         Assert(ConsoleWorker.UnescapeInput("\\r").Length == 1, "unescape: \\r length is 1");
         Assert(ConsoleWorker.UnescapeInput("\\x03").Length == 1, "unescape: \\x03 length is 1");
+        var etx = ((char)3).ToString();
+        Assert(ConsoleWorker.UnescapeInput("\\" + "u0003") == etx, "unescape: backslash-u0003 is Ctrl+C");
+        Assert(ConsoleWorker.UnescapeInput("a\\" + "u001b[Ab") == "a" + (char)27 + "[Ab", "unescape: backslash-u001b inside text");
+        Assert(ConsoleWorker.UnescapeInput("C:\\users") == "C:\\users", "unescape: backslash-u without 4 hex digits stays");
+
+        // Peek: emoji the console API cannot return
+        var bad = ((char)0xFFFD).ToString();
+        Assert(ConsoleWorker.RestoreEmoji($"> x\n名前:{bad}さん\n{bad}", () => "名前:😀さん\n🎉") == "> x\n名前:😀さん\n🎉",
+            "peek: emoji rows come from the VT snapshot");
+        Assert(ConsoleWorker.RestoreEmoji($"a{bad}\na{bad}", () => "a😀\na🎉") == "a😀\na🎉", "peek: look-alike rows pair up in order");
+        Assert(ConsoleWorker.RestoreEmoji($"a{bad}b", () => "a😀c") == $"a{bad}b", "peek: a row with no match stays");
+
+        // Multi-line cmd batch
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        int fileNo = 0;
+        List<(string Path, byte[] Content)> Batch(string command) { fileNo = 0; return ConsoleWorker.BuildCmdBatch(command, 932, () => $"f{++fileNo}"); }
+        var ascii = Batch("echo a\necho b");
+        Assert(ascii.Count == 1 && Encoding.ASCII.GetString(ascii[0].Content) == "@echo off\r\necho a\r\necho b\r\n", "cmd batch: ASCII is one plain file");
+        var sjis = Batch("echo 一行目\necho b");
+        var launcher = Encoding.ASCII.GetString(sjis[0].Content);
+        Assert(sjis.Count == 3
+            && launcher.Contains("if \"%__rp_cp%\"==\"65001\" (call \"%~dp0f2\")") && Encoding.UTF8.GetString(sjis[1].Content).Contains("echo 一行目\r\n")
+            && launcher.Contains("if \"%__rp_cp%\"==\"932\" (call \"%~dp0f3\")") && Encoding.GetEncoding(932).GetString(sjis[2].Content).Contains("echo 一行目\r\n"),
+            "cmd batch: one file per code page, picked by the console's own");
+        var emoji = Batch("echo 😀\necho b");
+        Assert(emoji.Count == 2 && Encoding.ASCII.GetString(emoji[0].Content).Contains("not run"), "cmd batch: text the OEM code page cannot hold runs only under UTF-8");
+        var sent = "call \"C:\\T\\splashshell-exec-12-ab.cmd\" & del \"C:\\T\\splashshell-exec-12-ab.cmd\"\r";
+        Assert(EchoStripper.Strip(CommandOutputFinalizer.PostProcess(sent.TrimEnd() + "\nout"),
+            CommandOutputFinalizer.ReplaceTempfilePaths(sent), "\r") == "out", "cmd batch: the call line is stripped as echo");
+
+        // A second OSC C (multi-line pwsh, after its echo) restarts the output
+        using (var capture = new CommandOutputCapture())
+        {
+            capture.MarkCommandStart();
+            capture.StartRendering(new CommandOutputRenderer(null, new RenderedOutputStore()));
+            capture.Append("echo\r\n");
+            capture.MarkCommandStart();
+            capture.StartRendering(new CommandOutputRenderer(null, new RenderedOutputStore()));
+            capture.Append("real\r\n");
+            var r = capture.TakeRenderer()!;
+            r.Flush();
+            using var rendered = (RenderedOutputStore)r.Sink;
+            Assert(rendered.Text.Trim() == "real", "capture: output before the last command start is not rendered");
+        }
 
         // StripCmdInputEcho — strips ConPTY's input-echo prefix from cmd output.
         Assert(ConsoleWorker.StripCmdInputEcho("echo hello\r\nhello\r\n", "echo hello") == "hello\r\n",

@@ -141,4 +141,10 @@ tests:
   - name: exit_code_propagates
     eval: "false"
     expect_exit_code: 1
+  - name: multiline_exit_code_propagates
+    eval: |
+      echo a
+      (exit 7)
+    expect: '\Aa\s*\z'
+    expect_exit_code: 7
 

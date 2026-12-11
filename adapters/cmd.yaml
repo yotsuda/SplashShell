@@ -107,6 +107,11 @@ tests:
   - name: echo_literal
     eval: "echo hello"
     expect: '^hello$'
+  - name: multiline_non_ascii
+    eval: |
+      echo 一行目
+      echo 二行目
+    expect: '\A一行目\s+二行目\s*\z'
   - name: cwd_change_tracked
     setup: "cd %TEMP%"
     eval: "cd"

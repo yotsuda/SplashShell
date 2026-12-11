@@ -314,7 +314,8 @@ public class ShellTools
         if (cancellationToken.IsCancellationRequested)
             consoleManager.KeepUndelivered(agentId, result.Completed);
 
-        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString().TrimEnd(), cancellationToken);
+        return await AppendCachedOutputs(consoleManager, agentId, sb.ToString().TrimEnd(), cancellationToken,
+            busyAlreadyListed: result.StillBusy.Count > 0);
     }
 
     [McpServerTool]
@@ -447,11 +448,12 @@ public class ShellTools
     /// on consoles it isn't currently acting on. Pass excludePid to keep
     /// the response free of a duplicate busy line for the current console.
     /// </summary>
-    private static async Task<string> AppendCachedOutputs(ConsoleManager consoleManager, string agentId, string response, CancellationToken cancellationToken, int excludePid = 0)
+    private static async Task<string> AppendCachedOutputs(ConsoleManager consoleManager, string agentId, string response, CancellationToken cancellationToken, int excludePid = 0, bool busyAlreadyListed = false)
     {
         var closed = consoleManager.DetectClosedConsoles(agentId);
         var cached = await consoleManager.CollectCachedOutputsAsync(agentId);
         var report = await consoleManager.CollectBusyStatusesAsync(agentId, excludePid);
+        if (busyAlreadyListed) report.Busy.Clear();   // wait_for_completion lists them itself
 
         // Drained results have left the workers' caches: if the client
         // cancelled this call, it will not read them here, so keep them

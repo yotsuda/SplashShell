@@ -16,6 +16,12 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **Non-ASCII characters no longer turn into `���` now and then.** The worker decoded each 4 KB read from the console on its own, so a multi-byte character (Japanese, emoji, accented letters) that straddled two reads became replacement characters in the result and the saved file: about one line in 60,000 in a long Japanese output. The decoder now carries a split character over to the next read.
 - **The first-use notice shows the console's own cwd.** When `execute_command` switched to another shell's console for the first time (say from cmd to pwsh), `Live cwd` showed the cwd of the console it switched from, so the AI could re-send a command believing it would run somewhere it would not. It now asks the target console.
 - **A console started for `execute_command` is reported as started.** The note said `switched to … restored cwd to '<home>'` and sent a needless `cd` to the new console; it now says `started #N … in '<cwd>'`.
+- **Multi-line bash, zsh and pwsh commands report their real exit code.** A multi-line bash or zsh command always came back as `Completed`, because the exit code was that of the `rm` that cleaned up its script. In pwsh a native command's exit code was reported as 1 in a multi-line command, and also when the previous command had left the same code.
+- **Multi-line commands keep non-ASCII text in cmd, and in pwsh's echo.** Where the console's code page is not UTF-8 (932 on a Japanese Windows), a multi-line cmd command ran with garbled text, and the echo of a multi-line pwsh command was garbled in the window. cmd's result no longer starts with the internal `call "<command>" & del …` line either. Text the code page has no characters for (emoji under 932) is not run in a multi-line cmd command, and the result says what to do.
+- **`send_input` understands `\u0003`.** The tool's description asks for that form, but only `\x03` was recognized when a client passed the escape on as text, so Ctrl+C was typed as six characters and the command kept running.
+- **`peek_console` shows emoji in the running command's output (Windows).** They came out as `�`.
+- **`wait_for_completion` lists a busy console once**, not twice.
+- **`write_file` and `edit_file` refuse text the file's encoding cannot hold.** An emoji written to a Shift-JIS file silently became `??` while the reply showed it as written. `search_files` now explains an invalid regular expression instead of failing with a bare error.
 
 ### Security
 

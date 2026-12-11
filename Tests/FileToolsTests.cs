@@ -107,6 +107,25 @@ public static class FileToolsTests
                 Assert(m.NewlineSequence == "\r" && m.HasTrailingNewline, "detect bare CR newline");
             }
 
+            // --- Text the file's encoding cannot hold is refused, not written as '?' ---
+            {
+                var p = Path.Combine(tmpRoot, "sjis-emoji.txt");
+                var bytes = Encoding.GetEncoding("shift_jis").GetBytes("先頭行\r\n日本語のテスト\r\n末尾行\r\n");
+                File.WriteAllBytes(p, bytes);
+                var single = FileTools.EditFile(p, "末尾行", "末尾😀").GetAwaiter().GetResult();
+                Assert(single.StartsWith("Error:") && single.Contains("😀") && single.Contains("shift_jis"), $"EditFile: cannot hold emoji ({single})");
+                var multi = FileTools.EditFile(p, "先頭行\n日本語", "😀\n日本語").GetAwaiter().GetResult();
+                Assert(multi.StartsWith("Error:"), "EditFile multi-line: cannot hold emoji");
+                var write = FileTools.WriteFile(p, "😀").GetAwaiter().GetResult();
+                Assert(write.StartsWith("Error:"), "WriteFile: cannot hold emoji");
+                Assert(File.ReadAllBytes(p).SequenceEqual(bytes), "cannot hold: the file is unchanged");
+            }
+
+            {
+                var r = FileTools.SearchFiles("[unclosed", tmpRoot).GetAwaiter().GetResult();
+                Assert(r.StartsWith("Error:") && r.Contains("[unclosed"), $"SearchFiles: invalid regex is explained ({r})");
+            }
+
             // --- EditFile round-trip: Shift-JIS CRLF with LF old_string ---
 
             {

@@ -1468,6 +1468,49 @@ public class ConsoleWorker
         }
     }
 
+    private const char ReplacementChar = (char)0xFFFD;
+
+    /// <summary>
+    /// The console API has one UTF-16 unit per cell and returns U+FFFD for a
+    /// character outside the BMP (emoji). Such rows are taken from the VT
+    /// snapshot of the recent output instead, where a row there matches
+    /// apart from those characters.
+    /// </summary>
+    internal static string RestoreEmoji(string screen, Func<string> vtSnapshot)
+    {
+        if (!screen.Contains(ReplacementChar)) return screen;
+        var vtRows = vtSnapshot().Split('\n');
+        var rows = screen.Split('\n');
+        int from = 0;
+        for (int r = 0; r < rows.Length; r++)
+        {
+            if (!rows[r].Contains(ReplacementChar)) continue;
+            // Rows come in the same order in both, so identical-looking rows
+            // with different emoji pair up by searching on from the last hit.
+            for (int v = from; v < vtRows.Length; v++)
+            {
+                if (!SameApartFromEmoji(rows[r], vtRows[v].TrimEnd())) continue;
+                rows[r] = vtRows[v].TrimEnd();
+                from = v + 1;
+                break;
+            }
+        }
+        return string.Join('\n', rows);
+    }
+
+    private static bool SameApartFromEmoji(string screenRow, string vtRow)
+    {
+        int v = 0;
+        foreach (var c in screenRow)
+        {
+            if (v >= vtRow.Length) return false;
+            if (c == ReplacementChar && v + 1 < vtRow.Length && char.IsSurrogatePair(vtRow[v], vtRow[v + 1])) v += 2;
+            else if (c == vtRow[v]) v++;
+            else return false;
+        }
+        return v == vtRow.Length;
+    }
+
     /// <summary>
     /// Enable VT escape sequence processing on the worker's stdout console
     /// so cursor movement, clear-to-EOL, and color codes from the shell
@@ -2529,7 +2572,9 @@ public class ConsoleWorker
                 // directly — this gives us exactly what the user sees,
                 // with no VT-lite parsing artifacts. On other platforms
                 // fall back to the ring buffer + VT-lite interpreter.
-                var snapshot = ReadConsoleScreenText() ?? _tracker.GetRecentOutputSnapshot();
+                var snapshot = ReadConsoleScreenText() is { } screen
+                    ? RestoreEmoji(screen, _tracker.GetRecentOutputSnapshot)
+                    : _tracker.GetRecentOutputSnapshot();
                 w.WriteString("status", Status);
                 w.WriteBoolean("busy", _tracker.Busy);
                 w.WriteStringOrNull("runningCommand", _tracker.RunningCommand);
@@ -2675,8 +2720,14 @@ public class ConsoleWorker
         // stream and writing the payload as bytes directly.
         sb.AppendLine("$__rp_out = [System.Console]::OpenStandardOutput()");
         sb.AppendLine($"$__rp_bytes = [System.Convert]::FromBase64String('{payloadBase64}')");
+        // The bytes are UTF-8, but the console decodes them with its own
+        // output code page (932 on a Japanese Windows): switch it for this
+        // one write.
+        sb.AppendLine("$__rp_enc = [System.Console]::OutputEncoding");
+        sb.AppendLine("if ($__rp_enc.CodePage -ne 65001) { [System.Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) }");
         sb.AppendLine("$__rp_out.Write($__rp_bytes, 0, $__rp_bytes.Length)");
         sb.AppendLine("$__rp_out.Flush()");
+        sb.AppendLine("if ($__rp_enc.CodePage -ne 65001) { [System.Console]::OutputEncoding = $__rp_enc }");
         // and the real command body, normalized to LF line endings
         sb.AppendLine(command.Replace("\r\n", "\n"));
         // Stash $? and $LASTEXITCODE into globals the prompt fn in
@@ -2689,7 +2740,51 @@ public class ConsoleWorker
         // pipeline's real outcome for the exit-code resolver.
         sb.AppendLine("$global:__rp_ai_pipeline_ok = $?");
         sb.AppendLine("$global:__rp_ai_pipeline_lec = $global:LASTEXITCODE");
+        // This script's own text: the history entry is only the wrapper, so
+        // the prompt fn looks for native commands here instead.
+        sb.AppendLine("$global:__rp_ai_pipeline_src = $MyInvocation.MyCommand.Definition");
         return sb.ToString();
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
+
+    /// <summary>
+    /// The batch files for a multi-line cmd command; the first is the one to
+    /// call. cmd decodes a batch file with the console's current code page,
+    /// which only the console knows, and changing it (`chcp`) clears the
+    /// screen on East Asian Windows. So non-ASCII text is written once in
+    /// UTF-8 and, if it fits, once in the OEM code page, and the first file
+    /// calls the one that matches, or says why nothing was run.
+    /// </summary>
+    internal static List<(string Path, byte[] Content)> BuildCmdBatch(string command, int oemCodePage, Func<string> newPath)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var body = "@echo off\r\n" + command.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
+        var main = newPath();
+        if (System.Text.Ascii.IsValid(command))
+            return [(main, utf8.GetBytes(body))];
+
+        var bodies = new List<(int CodePage, string Path, byte[] Content)> { (65001, newPath(), utf8.GetBytes(body)) };
+        if (oemCodePage != 65001)
+        {
+            try
+            {
+                var oem = Encoding.GetEncoding(oemCodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                var bytes = oem.GetBytes(body);
+                if (oem.GetString(bytes) == body) bodies.Add((oemCodePage, newPath(), bytes));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { /* UTF-8 only */ }
+        }
+
+        // `chcp` prints "Active code page: 932"; the inner `for` trims it.
+        var sb = new StringBuilder("@echo off\r\n");
+        sb.Append("for /f \"tokens=2 delims=:.\" %%a in ('chcp') do for %%b in (%%a) do set \"__rp_cp=%%b\"\r\n");
+        foreach (var b in bodies)
+            sb.Append($"if \"%__rp_cp%\"==\"{b.CodePage}\" (call \"%~dp0{Path.GetFileName(b.Path)}\") else ");
+        sb.Append("echo splashshell: not run. The command has characters that this console's code page, %__rp_cp%, cannot show in a batch file. Send its lines one at a time, or run chcp 65001 first.\r\n");
+        sb.Append("del " + string.Join(' ', bodies.Select(b => $"\"%~dp0{Path.GetFileName(b.Path)}\"")) + "\r\n");
+        return [(main, utf8.GetBytes(sb.ToString())), .. bodies.Select(b => (b.Path, b.Content))];
     }
 
     private async Task<JsonElement> HandleExecuteAsync(JsonElement request, CancellationToken ct)
@@ -2853,9 +2948,11 @@ public class ConsoleWorker
             // batch file, `call` it from the PTY as a single-line input, then
             // `del` it. `@echo off` up front suppresses re-echo of each line
             // inside the batch so the output mirrors single-line cmd usage.
-            var tmpFile = Path.Combine(Path.GetTempPath(), $"splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.cmd");
-            var body = "@echo off\r\n" + command.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
-            await File.WriteAllTextAsync(tmpFile, body, ct);
+            var files = BuildCmdBatch(command, OperatingSystem.IsWindows() ? (int)GetOEMCP() : 65001,
+                () => Path.Combine(Path.GetTempPath(), $"splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.cmd"));
+            foreach (var (path, content) in files)
+                await File.WriteAllBytesAsync(path, content, ct);
+            var tmpFile = files[0].Path;
             ptyPayload = $"call \"{tmpFile}\" & del \"{tmpFile}\"" + enter;
         }
         else if (isMultiLinePosix)
@@ -2888,7 +2985,9 @@ public class ConsoleWorker
             {
                 unixPath = windowsPath;
             }
-            ptyPayload = $". '{unixPath}'; rm -f '{unixPath}'" + enter;
+            // The trailing subshell restores the body's exit code, which rm
+            // would otherwise replace with its own 0.
+            ptyPayload = $". '{unixPath}'; __rp_ec=$?; rm -f '{unixPath}'; (exit $__rp_ec)" + enter;
         }
         else if (command.Contains('\n') &&
                  _adapter?.Input.MultilineDelivery == "tempfile" &&
@@ -3442,7 +3541,11 @@ public class ConsoleWorker
             string StripEcho(string text)
             {
                 if (snapshot.InputEchoStrategy == "deterministic_byte_match")
-                    return EchoStripper.Strip(text, snapshot.PtyPayloadBaseline, snapshot.InputEchoLineEnding);
+                    // PostProcess has replaced tempfile paths in the text, so
+                    // the payload to match needs the same.
+                    return EchoStripper.Strip(text,
+                        CommandOutputFinalizer.ReplaceTempfilePaths(snapshot.PtyPayloadBaseline),
+                        snapshot.InputEchoLineEnding);
                 if (snapshot.InputEchoStrategy == "fuzzy_byte_match")
                 {
                     var echoExpected = snapshot.PtyPayloadBaseline;
@@ -4069,7 +4172,8 @@ public class ConsoleWorker
 
         // Interpret C-style escape sequences so the AI can express
         // control characters naturally: \r for Enter, \n for LF,
-        // \t for Tab, \x03 for Ctrl+C, \x1b for ESC, \\ for literal \.
+        // \t for Tab, \x03 or \u0003 for Ctrl+C, \x1b for ESC, \\ for
+        // literal \.
         var unescaped = UnescapeInput(input);
         await WriteToPty(unescaped, ct);
         Log($"SendInput: {EscapeForLog(unescaped)}");
@@ -4100,6 +4204,10 @@ public class ConsoleWorker
                         if (byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var b))
                         { sb.Append((char)b); i += 3; }
                         else sb.Append(input[i]);
+                        break;
+                    case 'u' when i + 5 < input.Length
+                        && ushort.TryParse(input.AsSpan(i + 2, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var u):
+                        sb.Append((char)u); i += 5;
                         break;
                     default: sb.Append(input[i]); break;
                 }

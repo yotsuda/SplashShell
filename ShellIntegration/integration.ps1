@@ -49,6 +49,9 @@ $global:__rp_lec_at_cmd_start = $null
 # $?-based detection.
 $global:__rp_ai_pipeline_ok = $null
 $global:__rp_ai_pipeline_lec = $null
+# The tempfile's own text, for the same reason: the history entry is only
+# the wrapper, and the native-command scan needs the real commands.
+$global:__rp_ai_pipeline_src = $null
 # Snapshot of $Error.Count at PreCommandLookupAction. The prompt fn
 # computes ($Error.Count - this) to report the number of error records
 # the pipeline added — written to OSC 633;E;{N} so the proxy can
@@ -155,12 +158,13 @@ function global:__rp_resolve_exit_code([bool]$ok, $lec, $lecAtStart, $aiOk, $aiL
     } else {
         # Single-line + user-typed path: $? and $LASTEXITCODE are
         # authoritative. $LASTEXITCODE only consulted when $? is false
-        # AND the value was written by this pipeline AND a native
-        # actually ran (otherwise a stale value from an earlier
-        # `cmd /c exit 7`, or a manual `$LASTEXITCODE = 7` assignment
-        # in pure-PS code, would both leak through).
+        # AND the pipeline has a native command (otherwise a stale value
+        # from an earlier `cmd /c exit 7`, or a manual `$LASTEXITCODE = 7`
+        # assignment in pure-PS code, would both leak through). Whether it
+        # changed does not matter here: the same native failing twice in a
+        # row leaves the same value.
         $ec = if ($ok) { 0 }
-              elseif ($lecAuthoritative) { $lec }
+              elseif ($nativeSeen -and $null -ne $lec -and $lec -ne 0) { $lec }
               else { 1 }
         $overallOk = $ok
     }
@@ -197,11 +201,13 @@ function global:prompt {
     $lecAtStart = $global:__rp_lec_at_cmd_start
     $aiOk = $global:__rp_ai_pipeline_ok
     $aiLec = $global:__rp_ai_pipeline_lec
+    $aiSrc = $global:__rp_ai_pipeline_src
 
     # Consume the multi-line AI stash immediately so the next command
     # (which may be user-typed or single-line AI) sees clean slots.
     $global:__rp_ai_pipeline_ok = $null
     $global:__rp_ai_pipeline_lec = $null
+    $global:__rp_ai_pipeline_src = $null
 
     $prefix = ""
 
@@ -222,7 +228,7 @@ function global:prompt {
         # Done here (not in PreCommandLookupAction) so the GetCommand
         # call inside the helper can never recursively trigger the
         # action mid-resolution.
-        $nativeSeen = __rp_pipeline_uses_native $lastCmd.CommandLine
+        $nativeSeen = __rp_pipeline_uses_native $(if ($aiSrc) { $aiSrc } else { $lastCmd.CommandLine })
         $__rp_res = __rp_resolve_exit_code $ok $lec $lecAtStart $aiOk $aiLec $nativeSeen
         $prefix += (__rp_osc_str "D;$($__rp_res.ExitCode)")
 
