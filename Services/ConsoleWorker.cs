@@ -2210,6 +2210,10 @@ public class ConsoleWorker
         {
             var stream = _pty!.OutputStream;
             var buffer = new byte[4096];
+            // A character split across two reads must be carried over, not
+            // decoded half by half into U+FFFD.
+            var decoder = Encoding.UTF8.GetDecoder();
+            var chars = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
             try
             {
                 while (!ct.IsCancellationRequested)
@@ -2217,7 +2221,9 @@ public class ConsoleWorker
                     int read = stream.Read(buffer, 0, buffer.Length);
                     if (read == 0) break;
 
-                    var text = Encoding.UTF8.GetString(buffer, 0, read);
+                    int charCount = decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
+                    if (charCount == 0) continue;
+                    var text = new string(chars, 0, charCount);
                     text = AnswerAndStripTerminalQueries(text);
                     if (_tracker.Busy) Log($"RAW: {EscapeForLog(text)}");
                     var result = _parser.Parse(text);
