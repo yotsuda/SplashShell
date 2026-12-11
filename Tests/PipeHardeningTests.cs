@@ -59,7 +59,9 @@ public static class PipeHardeningTests
         // ---- Readiness probe ----
         async Task<(bool Ready, double Seconds)> Probe(Func<Stream, Task> serve, double timeoutSeconds)
         {
-            var name = "SP.probe-test." + Guid.NewGuid().ToString("N");
+            // Short: on macOS the pipe is a socket under the long $TMPDIR, and
+            // socket paths stop at 104 bytes.
+            var name = "SP.pt." + Guid.NewGuid().ToString("N")[..8];
             using var cts = new CancellationTokenSource();
             var server = Task.Run(async () =>
             {
