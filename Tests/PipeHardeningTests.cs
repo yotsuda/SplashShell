@@ -182,6 +182,23 @@ public static class PipeHardeningTests
             Assert(second.GetProperty("status").GetString() == "owned", "claim: a second claimant loses");
         }
 
+        // ---- Claim right after the proxy died ----
+        {
+            // A pid that is never alive: the old proxy is gone, but the
+            // worker's monitor has not switched it to waiting yet.
+            var worker = new ConsoleWorker("SP.unit-test", int.MaxValue - 3, "pwsh.exe",
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            var claim = Json("{\"type\":\"claim\",\"proxy_pid\":4242,\"agent_id\":\"a1\"}");
+            var early = await worker.TestHandleRequestAsync(claim, unowned: true);
+            Assert(early.GetProperty("status").GetString() == "retry", "claim: before the worker notices its proxy died, the claimant is asked to retry");
+            var onOwnedPipe = await worker.TestHandleRequestAsync(claim, unowned: false);
+            Assert(onOwnedPipe.GetProperty("status").GetString() == "owned", "claim: no retry on an owned pipe");
+
+            var awaited = worker.TestBeginAwaitingClaim();
+            var later = await worker.TestHandleRequestAsync(claim, unowned: true);
+            Assert(later.GetProperty("status").GetString() == "ok" && awaited.IsCompleted, "claim: the retry is accepted once the worker waits");
+        }
+
         Console.WriteLine($"\n{pass} passed, {fail} failed");
         if (fail > 0) Environment.Exit(1);
     }

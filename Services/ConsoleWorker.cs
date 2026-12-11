@@ -4390,6 +4390,11 @@ public class ConsoleWorker
             return SerializeResponse(w => { w.WriteString("status", "error"); w.WriteString("error", "proxy_pid required"); });
 
         var claimTcs = _claimTcs;
+        // The proxy is gone but the monitor (which polls every 2 s) has
+        // not noticed yet: ask the claimant to come back shortly instead
+        // of turning it away, so a client restart re-claims its consoles.
+        if (unowned && claimTcs == null && !IsProxyAlive(_proxyPid))
+            return SerializeResponse(w => w.WriteString("status", "retry"));
         if (!unowned || claimTcs == null || claimTcs.Task.IsCompleted)
             return SerializeResponse(w => w.WriteString("status", "owned"));
 
@@ -4453,6 +4458,14 @@ public class ConsoleWorker
         _tracker.ClearRecentOutput();
 
         return SerializeResponse(w => { w.WriteString("status", "ok"); w.WriteString("pipe", newPipeName); });
+    }
+
+    private static bool IsProxyAlive(int pid)
+    {
+        // Same test as MonitorParentProxyAsync, so the two agree.
+        if (pid <= 0) return false;
+        try { using var _ = System.Diagnostics.Process.GetProcessById(pid); return true; }
+        catch { return false; }
     }
 
     private static int GetProxyPidFromPipeName(string pipeName)

@@ -629,6 +629,7 @@ public class ConsoleManager
         }
 
         bool isSwitching = false;
+        bool autoStarted = false;
 
         // Route away from the active console only when it's busy. When idle
         // but cwd drifted (user moved cwd, or AI's previous command did a cd
@@ -778,6 +779,7 @@ public class ConsoleManager
 
                 var fallbackStart = await StartConsoleInnerAsync(targetShellPath, null, null, agentId);
                 consolePid = fallbackStart.Pid;
+                autoStarted = true;
                 lock (_lock)
                     pipeName = _consoles.GetValueOrDefault(consolePid)?.PipePath ?? GetPipeName(agentId, consolePid);
             }
@@ -892,6 +894,15 @@ public class ConsoleManager
                     GetOrCreateAgentState(agentId).ShellCwd.TryGetValue(targetShellPath, out storedShellCwd);
             }
 
+            if (autoStarted && !string.IsNullOrEmpty(storedShellCwd))
+            {
+                // The console was just started here and is already at the
+                // cwd recorded for it: no cd, and say where it opened.
+                var startedDisplay = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
+                routingNotice ??= $"Note: started {startedDisplay} (shell={targetShellFamily}) in '{storedShellCwd}'.";
+                return new ExecutionPlan(consolePid, pipeName, null, null, routingNotice, EarlyResult: null);
+            }
+
             if (!string.IsNullOrEmpty(storedShellCwd) && !string.IsNullOrEmpty(targetShellFamily))
             {
                 // Silent restore: this shell has a remembered cwd from the
@@ -918,20 +929,12 @@ public class ConsoleManager
             // re-sending the same pipeline is safe and ends up issuing a
             // wasted round-trip just to learn what `pwd` would have shown.
             //
-            // sourceCwd is the live cwd of the *source* console (only
-            // populated when we're switching from another active console).
-            // The sub-agent boundary and any path that lands here without
-            // a source console reach this branch with sourceCwd == null.
-            // For those cases probe the *target* console's cwd directly so
-            // the refuse message always carries it — the AI's confidence
-            // on the retry shouldn't depend on whether splashshell happened to
-            // be switching from a known source.
-            string? liveCwd = sourceCwd;
-            if (string.IsNullOrEmpty(liveCwd))
-            {
-                try { liveCwd = await QueryConsoleCwdAsync(pipeName); }
-                catch { /* probe is best-effort; fall through with no Live cwd line */ }
-            }
+            // Always probe the *target* console: the source console (when
+            // switching from another shell) may sit somewhere else entirely,
+            // and its cwd is not where the re-sent pipeline would run.
+            string? liveCwd = null;
+            try { liveCwd = await QueryConsoleCwdAsync(pipeName); }
+            catch { /* probe is best-effort; fall through with no Live cwd line */ }
 
             var displayName = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
             var contextLines = new List<string>();
@@ -1604,20 +1607,29 @@ public class ConsoleManager
                     bool claimed = false;
                     try
                     {
-                        var claimResponse = await SendPipeRequestAsync(pipe, w =>
+                        // "retry": the worker's proxy is gone but the worker
+                        // has not switched to waiting for a claim yet (it
+                        // checks every 2 s). Come back shortly.
+                        string? claimStatus = null;
+                        for (int attempt = 0; attempt < ClaimRetryAttempts; attempt++)
                         {
-                            w.WriteString("type", "claim");
-                            w.WriteNumber("proxy_pid", ProxyPid);
-                            w.WriteString("proxy_version", ProxyVersion);
-                            w.WriteString("agent_id", agentId);
-                            w.WriteString("title", displayNameNew);
-                        }, TimeSpan.FromSeconds(3));
+                            if (attempt > 0) await Task.Delay(ClaimRetryDelay);
+                            var claimResponse = await SendPipeRequestAsync(pipe, w =>
+                            {
+                                w.WriteString("type", "claim");
+                                w.WriteNumber("proxy_pid", ProxyPid);
+                                w.WriteString("proxy_version", ProxyVersion);
+                                w.WriteString("agent_id", agentId);
+                                w.WriteString("title", displayNameNew);
+                            }, TimeSpan.FromSeconds(3));
+                            claimStatus = claimResponse.TryGetProperty("status", out var cs) ? cs.GetString() : null;
+                            if (claimStatus != "retry") break;
+                        }
 
                         // Anything but "ok" is a refusal: "obsolete" (our
                         // proxy is newer than the worker, whose pipe protocol
                         // may differ; it stops serving and leaves the shell to
                         // the user) or "owned" (a live proxy holds it, #14).
-                        var claimStatus = claimResponse.TryGetProperty("status", out var cs) ? cs.GetString() : null;
                         if (claimStatus == "ok")
                         {
                             await WaitForPipeReadyAsync(newPipeName, TimeSpan.FromSeconds(5));
@@ -2499,6 +2511,13 @@ public class ConsoleManager
         => Path.GetFileNameWithoutExtension(shell).ToLowerInvariant();
 
     public record StartConsoleResult(string Status, int Pid, string DisplayName, string? ShellFamily = null, string? Cwd = null);
+
+    /// <summary>
+    /// A claim answered "retry" (the worker's proxy is gone but the worker's
+    /// 2 s check has not seen it yet) is sent again up to this many times.
+    /// </summary>
+    private const int ClaimRetryAttempts = 12;
+    private static readonly TimeSpan ClaimRetryDelay = TimeSpan.FromMilliseconds(250);
 
     /// <summary>How long a new console may take to show its first prompt.</summary>
     internal static readonly TimeSpan ConsoleReadyTimeout = TimeSpan.FromSeconds(30);
