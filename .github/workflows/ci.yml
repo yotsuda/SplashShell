@@ -1,0 +1,57 @@
+name: CI
+
+# Runs the same gate as the release workflow's build job (NativeAOT
+# publish, then --test on the produced binary) on every push to master
+# and every pull request, so a break shows up before a tag is pushed.
+# It touches no environment and no secrets.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-latest
+            exe: splashshell.exe
+          - rid: linux-x64
+            runner: ubuntu-latest
+            exe: splashshell
+          - rid: osx-arm64
+            runner: macos-latest
+            exe: splashshell
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: dotnet restore
+        run: dotnet restore splashshell.csproj -r ${{ matrix.rid }}
+
+      - name: dotnet publish (NativeAOT)
+        run: dotnet publish splashshell.csproj -c Release -r ${{ matrix.rid }} -o dist --no-restore
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          chmod +x "dist/${{ matrix.exe }}" || true
+          "./dist/${{ matrix.exe }}" --test
