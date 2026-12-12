@@ -23,9 +23,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Read only, but for the job that needs more (it says so): a token that can write, or log in to Azure, is given
+# to no job that builds (and runs what the packages it restores bring).
 permissions:
-  contents: write       # gh release create
-  id-token: write       # OIDC for Azure + npm provenance
+  contents: read
 
 jobs:
   build:
@@ -96,6 +97,9 @@ jobs:
     name: Sign Windows binary
     needs: build
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write   # OIDC token for Azure Key Vault login
     environment: release   # required-reviewer gate + federated-cred subject match
 
     steps:
@@ -155,6 +159,9 @@ jobs:
     name: Publish npm + GitHub release
     needs: sign-windows
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # gh release create
+      id-token: write   # npm Trusted Publishing / provenance
     environment: release   # required-reviewer gate + NPM_TOKEN scope
 
     steps:
