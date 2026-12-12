@@ -84,6 +84,71 @@ public static class FileToolsTests
                 Assert(detected.CodePage == euc.CodePage, "detect EUC-JP via Ude heuristic");
             }
 
+            // --- Valid UTF-8 and pure ASCII are UTF-8, whatever the guesser says ---
+
+            {
+                var p = Path.Combine(tmpRoot, "utf8-emoji.txt");
+                File.WriteAllText(p, "一行目\tタブ\n二行目 😀\n三行目\n", new UTF8Encoding(false));
+                var r = FileTools.EditFile(p, "一行目", "1行目").GetAwaiter().GetResult();
+                Assert(File.ReadAllText(p) == "1行目\tタブ\n二行目 😀\n三行目\n", $"short UTF-8 text with an emoji is edited as UTF-8 ({r})");
+                var s = FileTools.SearchFiles("😀", p).GetAwaiter().GetResult();
+                Assert(s.Contains("二行目 😀"), $"SearchFiles finds the emoji ({s})");
+            }
+
+            {
+                var p = Path.Combine(tmpRoot, "ascii.txt");
+                File.WriteAllText(p, "alpha\nbeta\n", new UTF8Encoding(false));
+                var r = FileTools.EditFile(p, "beta", "ベータ").GetAwaiter().GetResult();
+                Assert(File.ReadAllText(p) == "alpha\nベータ\n", $"non-ASCII text can be added to an ASCII file ({r})");
+            }
+
+            foreach (var late in new Encoding[] { new UTF8Encoding(false), Encoding.GetEncoding("shift_jis") })
+            {
+                // The first other character lies past the first 64 KB.
+                var p = Path.Combine(tmpRoot, $"late-{late.WebName}.txt");
+                var head = string.Concat(Enumerable.Repeat("plain ascii line\n", 9000));
+                File.WriteAllText(p, head + "日本語のテストの行です\nTARGET\n", late);
+                var r = FileTools.EditFile(p, "TARGET", "DONE").GetAwaiter().GetResult();
+                Assert(File.ReadAllText(p, late) == head + "日本語のテストの行です\nDONE\n", $"late {late.WebName} text survives an edit ({r})");
+            }
+
+            {
+                // 65535 ASCII bytes and the first byte of a character: the
+                // sample ends inside it.
+                var p = Path.Combine(tmpRoot, "utf8-cut.txt");
+                File.WriteAllText(p, "語" + new string('a', 65532) + "語\nTARGET\n", new UTF8Encoding(false));
+                var enc = EncodingHelper.DetectEncoding(p);
+                Assert(enc is UTF8Encoding, $"a character cut at the end of the sample is still UTF-8 ({enc.WebName})");
+            }
+
+            {
+                var p = Path.Combine(tmpRoot, "latin1-last-byte.txt");
+                File.WriteAllBytes(p, [0x63, 0x61, 0x66, 0xE9]);
+                var r = FileTools.EditFile(p, "ca", "CA").GetAwaiter().GetResult();
+                var after = File.ReadAllBytes(p);
+                Assert(after[^1] == 0xE9, $"a last byte that is not UTF-8 is kept ({r} {Convert.ToHexString(after)})");
+            }
+
+            {
+                // Valid for 64 KB, broken after it.
+                var p = Path.Combine(tmpRoot, "utf8-broken.txt");
+                byte[] bytes = [.. Encoding.UTF8.GetBytes("日本語\n" + new string('a', 70000) + "\nTARGET\nNEXT\n"), 0xFF, 0x0A];
+                File.WriteAllBytes(p, bytes);
+                var single = FileTools.EditFile(p, "TARGET", "DONE").GetAwaiter().GetResult();
+                var multi = FileTools.EditFile(p, "TARGET\nNEXT", "DONE").GetAwaiter().GetResult();
+                Assert(single.StartsWith("Error:") && multi.StartsWith("Error:"), $"invalid bytes: the edit is refused ({single} / {multi})");
+                Assert(File.ReadAllBytes(p).SequenceEqual(bytes), "invalid bytes: the file is unchanged");
+            }
+
+            {
+                var p = Path.Combine(tmpRoot, "open.log");
+                using var log = new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                log.Write(Encoding.UTF8.GetBytes("ログ\n"));
+                log.Flush();
+                var r = FileTools.ReadFile(p).GetAwaiter().GetResult();
+                Assert(r.Contains("ログ"), $"a log another process is writing can be read ({r})");
+            }
+
             // --- Newline + trailing newline detection ---
 
             {

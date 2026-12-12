@@ -23,23 +23,42 @@ internal static class EncodingHelper
 {
     private const int DetectionBufferSize = 65536; // 64KB
 
+    /// <summary>
+    /// Detects from the first 64 KB that say something about the encoding:
+    /// while a file holds only ASCII the reading goes on, because its first
+    /// other character may come late, and taking the file for ASCII would
+    /// turn that character into '?' when the file is written back.
+    /// </summary>
     public static Encoding DetectEncoding(string filePath)
     {
-        var fileInfo = new FileInfo(filePath);
-        if (fileInfo.Length == 0)
-            return new UTF8Encoding(false);
+        // Shared for writing too: a log that is still open can be read.
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
 
-        int bufferSize = (int)Math.Min(DetectionBufferSize, fileInfo.Length);
-        byte[] bytes = new byte[bufferSize];
-        int bytesRead;
+        var bytes = new byte[DetectionBufferSize];
+        int length = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
 
-        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+        if (length == bytes.Length && IndexOfNonAscii(bytes) < 0)
         {
-            bytesRead = stream.Read(bytes, 0, bufferSize);
+            var next = new byte[DetectionBufferSize];
+            int read;
+            while ((read = stream.ReadAtLeast(next, next.Length, throwOnEndOfStream: false)) > 0)
+            {
+                int start = IndexOfNonAscii(next.AsSpan(0, read));
+                if (start < 0) continue;
+                length = read - start;
+                next.AsSpan(start, length).CopyTo(bytes);
+                length += stream.ReadAtLeast(bytes.AsSpan(length), bytes.Length - length, throwOnEndOfStream: false);
+                break;
+            }
         }
 
-        return FileMetadataHelper.DetectEncodingFromBytes(bytes, bytesRead);
+        bool truncated = length == bytes.Length && stream.ReadByte() >= 0;
+        return FileMetadataHelper.DetectEncodingFromBytes(bytes, length, truncated);
     }
+
+    private static int IndexOfNonAscii(ReadOnlySpan<byte> bytes) =>
+        bytes.IndexOfAnyExceptInRange((byte)0, (byte)0x7F);
 
     /// <summary>
     /// Canonical encoding alias resolver. Returns null if the name is unrecognized.

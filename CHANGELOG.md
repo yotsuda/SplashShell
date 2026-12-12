@@ -36,6 +36,9 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **`exit` closes a console whose proxy is gone.** After the client quit, a console waiting to be taken over kept its window open when its shell exited.
 - **A shell that is not installed is reported at once**, not after 30 s as a console that did not become ready; so is a console that closes while it starts.
 - **Python shows the value of a multi-line command's last expression**, as node does, and tracebacks name `<command>` instead of a temp file.
+- **The file tools recognize UTF-8 reliably, and no longer damage text they misread.** A charset guesser was asked first, and it was wrong on short UTF-8 text with an emoji (taken for windows-1252): `read_file` showed garbage, `search_files` found nothing and `edit_file` refused Japanese. A file whose first 64 KB are ASCII was taken for ASCII, so any edit turned later non-ASCII text into `?`; and nothing but ASCII could be added to an ASCII file. Valid UTF-8 is now UTF-8, and the reading goes on to the first non-ASCII character. `edit_file` refuses a file with bytes its encoding does not have, where it used to replace them with `�`.
+- **`read_file` and `search_files` read a file another process is writing**, such as an open log. `read_file` failed with a bare error.
+- **A command that runs in another console of the same shell says so.** When the console was busy or closed, the next command went to another one without a word, where the variables and modules of the first are missing.
 
 ### Security
 

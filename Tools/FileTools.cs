@@ -132,9 +132,31 @@ public class FileTools
         // identifier or one call-site at a time) without ever loading the
         // whole file into memory.
         bool isMultiline = old_string.Contains('\n') || old_string.Contains('\r');
-        return Task.FromResult(isMultiline
-            ? EditFileMultiline(path, old_string, new_string, replace_all, meta)
-            : EditFileSingleLine(path, old_string, new_string, replace_all, meta));
+        try
+        {
+            return Task.FromResult(isMultiline
+                ? EditFileMultiline(path, old_string, new_string, replace_all, meta)
+                : EditFileSingleLine(path, old_string, new_string, replace_all, meta));
+        }
+        catch (DecoderFallbackException)
+        {
+            return Task.FromResult($"Error: {path} holds bytes that are not valid {meta.Encoding.WebName}, and editing it here would damage them. "
+                + "Nothing was written. Edit it with a tool that works on bytes.");
+        }
+    }
+
+    /// <summary>
+    /// Opens a file to be written back: a byte its encoding does not have
+    /// throws instead of becoming U+FFFD. The detected encoding already says
+    /// whether there is a BOM; letting the reader look for one would put a
+    /// lenient decoder in place of this one.
+    /// </summary>
+    private static StreamReader OpenStrict(string path, Encoding encoding)
+    {
+        var strict = (Encoding)encoding.Clone();
+        strict.DecoderFallback = DecoderFallback.ExceptionFallback;
+        return new StreamReader(path, strict, detectEncodingFromByteOrderMarks: false,
+            new FileStreamOptions { Access = FileAccess.Read, Share = FileShare.ReadWrite });
     }
 
     /// <summary>
@@ -173,8 +195,7 @@ public class FileTools
 
         try
         {
-            using (var reader = new StreamReader(path, meta.Encoding, detectEncodingFromByteOrderMarks: true,
-                new FileStreamOptions { Access = FileAccess.Read, Share = FileShare.ReadWrite }))
+            using (var reader = OpenStrict(path, meta.Encoding))
             using (var writer = new StreamWriter(tempFile, append: false, meta.Encoding, bufferSize: 65536) { NewLine = meta.NewlineSequence })
             {
                 int lineNum = 0;
@@ -306,7 +327,9 @@ public class FileTools
     /// </summary>
     private static string EditFileMultiline(string path, string oldText, string newText, bool replaceAll, FileMetadata meta)
     {
-        var rawContent = File.ReadAllText(path, meta.Encoding);
+        string rawContent;
+        using (var reader = OpenStrict(path, meta.Encoding))
+            rawContent = reader.ReadToEnd();
         var content = ToLf(rawContent, meta.NewlineSequence);
         var oldNorm = ToLf(oldText, meta.NewlineSequence);
         var newNorm = ToLf(newText, meta.NewlineSequence);

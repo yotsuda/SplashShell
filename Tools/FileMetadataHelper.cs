@@ -20,7 +20,7 @@ internal static class FileMetadataHelper
         int headerLength = 0;
         int tailLength = 0;
 
-        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
         {
             headerLength = stream.Read(headerBytes, 0, headerBytes.Length);
 
@@ -76,7 +76,8 @@ internal static class FileMetadataHelper
         return (newlineSequence, hasTrailingNewline);
     }
 
-    internal static Encoding DetectEncodingFromBytes(byte[] bytes, int length)
+    /// <param name="truncated">The file goes on after these bytes.</param>
+    internal static Encoding DetectEncodingFromBytes(byte[] bytes, int length, bool truncated = false)
     {
         if (length == 0)
             return new UTF8Encoding(false);
@@ -93,6 +94,17 @@ internal static class FileMetadataHelper
         if (length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
             return Encoding.BigEndianUnicode;
 
+        // Text that is valid UTF-8 and holds a multi-byte sequence is UTF-8,
+        // decided before the charset guesser gets a say: on short text with
+        // an emoji the guesser answers windows-1252. Such a sequence is next
+        // to impossible to meet by chance in legacy-encoded text. Pure ASCII
+        // is UTF-8 too, so that non-ASCII text can be added to it; only the
+        // ESC of ISO-2022-JP makes 7-bit text a question for the guesser.
+        var sample = bytes.AsSpan(0, length);
+        bool ascii = sample.IndexOfAnyExceptInRange((byte)0, (byte)0x7F) < 0;
+        if (ascii ? !sample.Contains((byte)0x1B) : IsValidUtf8(sample, truncated))
+            return new UTF8Encoding(false);
+
         // Ude heuristic detection
         try
         {
@@ -102,36 +114,31 @@ internal static class FileMetadataHelper
 
             if (detector.Charset != null)
             {
-                try
-                {
-                    var detectedEncoding = Encoding.GetEncoding(detector.Charset);
-                    // BOM was already excluded above, so keep UTF-8 BOM-less
-                    if (detectedEncoding is UTF8Encoding)
-                        return new UTF8Encoding(false);
-                    return detectedEncoding;
-                }
-                catch
-                {
-                    // detected charset name unsupported, fall through
-                }
+                var detected = Encoding.GetEncoding(detector.Charset);
+                // BOM was already excluded above, so keep UTF-8 BOM-less
+                return detected is UTF8Encoding || detected.CodePage == Encoding.ASCII.CodePage
+                    ? new UTF8Encoding(false)
+                    : detected;
             }
         }
         catch
         {
-            // Ude unavailable / failed, fall through
+            // Ude failed, or named a charset .NET does not have
         }
 
-        // Fallback: strict UTF-8 validation
-        try
-        {
-            var utf8 = new UTF8Encoding(false, true);
-            utf8.GetString(bytes, 0, length);
-            return new UTF8Encoding(false);
-        }
-        catch
-        {
-            return Encoding.Default;
-        }
+        return new UTF8Encoding(false);
+    }
+
+    /// <summary>
+    /// A truncated sample may end inside a multi-byte sequence, so its last
+    /// bytes may be dropped then. A complete text that ends in such a byte
+    /// is not UTF-8 ("café" in windows-1252).
+    /// </summary>
+    private static bool IsValidUtf8(ReadOnlySpan<byte> sample, bool truncated)
+    {
+        for (int trim = 0; trim <= (truncated ? 3 : 0) && trim < sample.Length; trim++)
+            if (System.Text.Unicode.Utf8.IsValid(sample[..^trim])) return true;
+        return false;
     }
 
     public static FileMetadata DetectFileMetadata(string filePath)
@@ -149,7 +156,7 @@ internal static class FileMetadataHelper
         }
 
         var (headerBytes, headerLength, tailBytes, tailLength) = ReadFilePartially(filePath, fileInfo.Length);
-        var encoding = DetectEncodingFromBytes(headerBytes, headerLength);
+        var encoding = EncodingHelper.DetectEncoding(filePath);
         var (newline, hasTrailing) = DetectNewlineFromBytes(headerBytes, headerLength, tailBytes, tailLength, encoding, fileInfo.Length);
 
         return new FileMetadata

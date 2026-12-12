@@ -804,8 +804,11 @@ public class ConsoleManager
                     // StartConsoleInnerAsync has already set LastAiCwd to
                     // the freshly-started console's live cwd (which is
                     // cachedDeadCwd). Return a plan that points directly
-                    // at the new console — no preamble, no warning.
-                    return new ExecutionPlan(consolePid, pipeName, CdCommand: null, PreambleCwd: null, RoutingNotice: null, EarlyResult: null);
+                    // at the new console: no preamble.
+                    var replacement = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
+                    return new ExecutionPlan(consolePid, pipeName, CdCommand: null, PreambleCwd: null,
+                        RoutingNotice: $"Note: started {replacement} in '{cachedDeadCwd}', because the console used before is closed. Variables and other session state of that one are gone.",
+                        EarlyResult: null);
                 }
 
                 var fallbackStart = await StartConsoleInnerAsync(targetShellPath, null, null, agentId);
@@ -889,14 +892,16 @@ public class ConsoleManager
                 RecordShellCwd(consolePid, preambleCwd);
             }
 
-            if (sourceDrifted)
-            {
-                var sourceDisplay = _consoles.GetValueOrDefault(initialActivePid)?.DisplayName ?? $"#{initialActivePid}";
-                var targetDisplay = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
-                routingNotice =
-                    $"Note: source {sourceDisplay} was moved by user to '{sourceCwd}'; " +
-                    $"ran in {targetDisplay} at your last known cwd '{sourceLastAiCwd}'.";
-            }
+            // The command runs in another console of the same shell, so the
+            // variables, functions and modules of the first one are missing:
+            // say so, or an undefined variable looks like a riddle.
+            var sourceDisplay = _consoles.GetValueOrDefault(initialActivePid)?.DisplayName ?? $"#{initialActivePid}";
+            var targetDisplay = _consoles.GetValueOrDefault(consolePid)?.DisplayName ?? $"#{consolePid}";
+            routingNotice = sourceDrifted
+                ? $"Note: source {sourceDisplay} was moved by user to '{sourceCwd}'; " +
+                  $"ran in {targetDisplay} at your last known cwd '{sourceLastAiCwd}'."
+                : $"Note: {(autoStarted ? "started and ran in" : "ran in")} {targetDisplay}, not {sourceDisplay}.";
+            routingNotice += $" Variables and other session state of {sourceDisplay} are not there.";
         }
         else if (isSwitching)
         {
