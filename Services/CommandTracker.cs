@@ -55,6 +55,8 @@ public class CommandTracker
     private bool _userCommandBusy;
     private bool _userBusyByPolling; // set by ConsoleWorker's CPU/child polling for cmd
     private bool _shellReady; // flipped on first PromptStart; gates user-busy tracking
+    private bool _readyAtRegistration; // _shellReady when the current AI command was registered
+    private long _promptCount;
 
     // Monotonic token stamped onto every CompletedCommandSnapshot at
     // emission time so the worker's finalize-once path can safely
@@ -384,6 +386,7 @@ public class CommandTracker
             // (already-faulted) reference.
             task = _tcs.Task;
             _isAiCommand = true;
+            _readyAtRegistration = _shellReady;
             // Bump the generation so any in-flight ReleaseAiCommand
             // from a previous command's finalize will no-op against the
             // new command. See ReleaseAiCommand for the token check.
@@ -576,7 +579,10 @@ public class CommandTracker
             if (evt.Type == OscParser.OscEventType.PromptStart && !_shellReady)
                 ResetRecentBuffer();
             if (evt.Type == OscParser.OscEventType.PromptStart)
+            {
                 _shellReady = true;
+                _promptCount++;
+            }
 
             // When no AI command is active, track whether the human user is
             // mid-command in the terminal. OSC B / OSC C both mean "a command
@@ -687,6 +693,21 @@ public class CommandTracker
                     // unanswered. Ignore this OSC A and wait for the
                     // real one.
                     var window = _capture?.CommandWindow ?? (null, null);
+                    if (PromptReturnedWithoutCycle(window.Start, window.End, out var echoStart))
+                    {
+                        // The shell is back at its prompt, but it never ran
+                        // a command: a syntax error, a comment, input that
+                        // was cancelled at the continuation prompt. No C
+                        // marks where the output starts, so it is whatever
+                        // follows the echoed input.
+                        if (window.Start is null)
+                        {
+                            _registeredInputEchoStrategy = "deterministic_byte_match";
+                            // A comment leaves $? as the command before it did.
+                            if (_registeredPtyPayload.AsSpan().TrimStart().StartsWith("#")) _exitCode = 0;
+                        }
+                        window = (window.Start ?? echoStart, window.End ?? _capture!.Length);
+                    }
                     if (window.Start.HasValue && window.End.HasValue)
                     {
                         // Snapshot the capture's length AT the moment
@@ -723,6 +744,43 @@ public class CommandTracker
         // corrupt the finalization window.
         if (emit != null)
             RaiseSnapshot(emit);
+    }
+
+    /// <summary>
+    /// True when OSC A ends a command the shell never ran: only one of
+    /// OSC C and OSC D came. bash sends D without C for a syntax error or
+    /// a comment (its DEBUG trap never fires); pwsh sends C without D when
+    /// nothing was added to its history. A prompt the command did not cause
+    /// must not count: the shell has to have been ready when the command
+    /// was registered, and without C the input has to have been echoed.
+    /// <paramref name="echoStart"/> is where that echo begins; the rest of a
+    /// slow prompt can come before it. Caller holds _lock.
+    /// </summary>
+    private bool PromptReturnedWithoutCycle(long? start, long? end, out long echoStart)
+    {
+        echoStart = 0;
+        if (!_readyAtRegistration || _capture is null) return false;
+        if (start.HasValue == end.HasValue) return false;
+        if (start.HasValue) return true;
+        var typed = _registeredPtyPayload.AsSpan().Trim();
+        if (typed.Length == 0) return false;
+        var head = _capture.ReadSlice(0, Math.Min(_capture.Length, 4096));
+        int at = head.AsSpan().IndexOf(typed, StringComparison.Ordinal);
+        if (at < 0) at = head.AsSpan().IndexOf(typed[..Math.Min(4, typed.Length)], StringComparison.Ordinal);
+        echoStart = Math.Max(0, at);
+        return at >= 0;
+    }
+
+    /// <summary>Prompts (OSC A) seen so far.</summary>
+    public long PromptCount { get { lock (_lock) return _promptCount; } }
+
+    /// <summary>
+    /// False while the current AI command's input is at the shell but the
+    /// shell has not started to run it.
+    /// </summary>
+    public bool CommandStarted
+    {
+        get { lock (_lock) return _capture is null || _capture.CommandWindow.Start.HasValue; }
     }
 
     /// <summary>

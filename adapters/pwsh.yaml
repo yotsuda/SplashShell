@@ -116,6 +116,9 @@ probe:
   expect: '^2$'
 
 tests:
+  - name: tab_is_text_not_completion
+    eval: "'a\tb'.Length"
+    expect: '\A3\s*\z'
   - name: simple_arithmetic
     eval: "2 + 3"
     expect: '^5$'

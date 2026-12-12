@@ -8,6 +8,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 
 - **`--console-launch minimized` keeps console windows from taking the keyboard focus (Windows).** A new console could take the focus from the window the user was typing in, so their keystrokes ran in the console: always when Windows Terminal is the default terminal (Windows hands the console to it and drops the no-activate flag), and reported on Windows 10's classic console too. With `--console-launch minimized` in the server's arguments, consoles open as minimized classic console windows that never take the focus; the user opens one from the taskbar. The default (`normal`) is unchanged. ([#25](https://github.com/yotsuda/SplashShell/issues/25))
 - **`--tools shell` leaves out the file tools.** For clients with file tools of their own: only the console tools and `list_shells` are offered (the tool list shrinks from about 14.7 KB to 11.2 KB), and a call to an omitted file tool is refused as an unknown tool. Saved-output headers then point to "your file tools" instead of `search_files` / `read_file`. The default (`all`) is unchanged; an unknown value fails startup. ([#27](https://github.com/yotsuda/SplashShell/issues/27))
+- **`close_console` closes a console and its window.** There was no tool for it, and killing the process left the window open in Windows Terminal, with `process exited with code 4294967295`.
 
 ### Fixed
 
@@ -29,6 +30,12 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **A console window that settles to another width while the shell starts gets its output wrapped correctly.** The shell kept the first width (120 columns in a window of 118), so long lines broke in the wrong place.
 - **sqlite3 and other shells that report no cwd run the command that started them**, instead of asking for it to be sent again, and a multi-line command's own text is no longer repeated at the start of its result.
 - **Two open consoles no longer share a name.** The names are taken from a list of 10 to 15 and started over once it ran out, so `peek_console` and `send_input` could not tell the two apart by name.
+- **A tab in a command is text, not completion.** A one-line command was typed into the shell as it is, so the tab key completed: `echo "a<TAB>b"` ran as `echo "adapters/b"`. Commands with a tab or another control character now go through a file, as multi-line ones do.
+- **A command the shell does not run no longer blocks its console.** After a syntax error or a comment in bash, or input cancelled with Ctrl+C at the continuation prompt, the console stayed busy for good. The result is now returned, with the error message and exit code. An empty command is refused, and a command that times out because the shell waits for the rest of it (an unclosed quote) says so.
+- **Keys typed into a new window no longer spoil the first command (Windows; bash and zsh everywhere).** A new window can take the focus while the user is typing elsewhere. What they typed became the start of the first command in pwsh, cmd, python and sqlite3, and in bash it could break the startup, so that the console never became ready. The line is now cleared first.
+- **`exit` closes a console whose proxy is gone.** After the client quit, a console waiting to be taken over kept its window open when its shell exited.
+- **A shell that is not installed is reported at once**, not after 30 s as a console that did not become ready; so is a console that closes while it starts.
+- **Python shows the value of a multi-line command's last expression**, as node does, and tracebacks name `<command>` instead of a temp file.
 
 ### Security
 

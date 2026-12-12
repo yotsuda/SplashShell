@@ -592,6 +592,7 @@ public class ConsoleWorker
         if (suppressMirror)
         {
             _mirrorVisible = false;
+            await ClearTypedInputAsync(ct);
             await InjectShellIntegration(ct);
             if (delayAfterInject > 0)
                 await Task.Delay(delayAfterInject, ct);
@@ -640,7 +641,13 @@ public class ConsoleWorker
         // pre-ready kick isn't duplicated here.
         if (suppressMirror && kickEnter)
         {
+            var promptsBefore = _tracker.PromptCount;
+            await ClearTypedInputAsync(ct);
             await WriteToPty(enter, ct);
+            // Open for commands only once that prompt is there: arriving
+            // later, it would look like the end of the first command.
+            for (int i = 0; i < 100 && _tracker.PromptCount == promptsBefore; i++)
+                await Task.Delay(20, ct);
         }
 
         Log($"Shell ready, pipe={_pipeName}");
@@ -711,6 +718,13 @@ public class ConsoleWorker
             string newPipeName;
             try
             {
+                // The shell can exit while nobody owns the console (the user
+                // types `exit`): the window has to go then too.
+                if (await Task.WhenAny(_claimTcs.Task, _shellExitedTcs.Task) == _shellExitedTcs.Task)
+                {
+                    Log("Shell process exited while unowned; worker shutting down");
+                    break;
+                }
                 newPipeName = await _claimTcs.Task;
             }
             catch (InvalidOperationException) when (_obsolete)
@@ -1332,6 +1346,41 @@ public class ConsoleWorker
         var bytes = Encoding.UTF8.GetBytes(text);
         await _writer!.WriteAsync(bytes, ct);
         await _writer.FlushAsync(ct);
+    }
+
+    /// <summary>
+    /// True when a command cannot be typed as one line: a line break would
+    /// submit it early, and every other control character is a key to the
+    /// line editor. A tab completes, so `echo a&lt;TAB&gt;b` ran as
+    /// `echo adapters/b`.
+    /// </summary>
+    internal static bool NeedsFileDelivery(string command)
+    {
+        foreach (var c in command)
+            if (c < ' ' || c == '\x7f') return true;
+        return false;
+    }
+
+    // Key down + key up in win32-input-mode, which ConPTY turns into real key
+    // events: F24 (integration.ps1 binds it to PSReadLine's RevertLine) and
+    // Escape (clears the line in the console's own line input, which cmd,
+    // python's basic REPL and sqlite3 use).
+    private const string RevertLineKey = "\x1b[135;0;0;1;0;1_\x1b[135;0;0;0;0;1_";
+    private const string EscapeKey = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+
+    /// <summary>
+    /// Wipe what the user has typed at the prompt, so it does not become the
+    /// start of the line written next. A new window can take the focus from
+    /// the one the user is typing in, so this happens right at startup too.
+    /// </summary>
+    private async Task ClearTypedInputAsync(CancellationToken ct)
+    {
+        var keys = _adapter?.Input.ClearLine;
+        if (string.IsNullOrEmpty(keys) && OperatingSystem.IsWindows())
+            keys = _isPwshFamily ? RevertLineKey
+                : _adapter?.Name is "cmd" or "python" or "sqlite3" ? EscapeKey
+                : null;
+        if (!string.IsNullOrEmpty(keys)) await WriteToPty(keys, ct);
     }
 
     private readonly ManualResetEventSlim _readyEvent = new(false);
@@ -2607,6 +2656,7 @@ public class ConsoleWorker
             }),
             "send_input" => await HandleSendInputAsync(request, ct),
             "set_title" => HandleSetTitle(request),
+            "close" => HandleClose(request),
             "display_banner" => await HandleDisplayBannerAsync(request, ct),
             "claim" => HandleClaim(request, unowned),
             "ping" => SerializeResponse(w => w.WriteString("status", "ok")),
@@ -2616,6 +2666,33 @@ public class ConsoleWorker
             "flip_to_cache" => FlipToCache(),
             _ => SerializeResponse(w => w.WriteString("error", $"Unknown request type: {type}")),
         };
+    }
+
+    /// <summary>
+    /// Close this console: the main loop ends as if the shell had exited,
+    /// which closes the shell's terminal and ends this process with exit
+    /// code 0. That code matters: Windows Terminal keeps the window of a
+    /// process that was killed, with "process exited with code 4294967295".
+    /// </summary>
+    private JsonElement HandleClose(JsonElement request)
+    {
+        bool force = request.TryGetProperty("force", out var f) && f.ValueKind == JsonValueKind.True;
+        if (_tracker.Busy && !force)
+            return SerializeResponse(w =>
+            {
+                w.WriteString("status", "busy");
+                w.WriteStringOrNull("runningCommand", _tracker.RunningCommand);
+            });
+
+        Log("Close requested");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(100);   // let the reply out first
+            _shellExitedTcs.TrySetResult();
+            await Task.Delay(3000);  // a shell that does not let go of its terminal
+            Environment.Exit(0);
+        });
+        return SerializeResponse(w => w.WriteString("status", "ok"));
     }
 
     /// <summary>
@@ -2877,9 +2954,10 @@ public class ConsoleWorker
         // buffer's cursor tracking stays consistent with what the visible
         // console shows — see BuildMultiLineTempfileBody. Only render the
         // echo directly here for single-line commands.
-        bool isMultiLinePwsh = _isPwshFamily && command.Contains('\n');
-        bool isMultiLineCmd = shellName is "cmd" && command.Contains('\n');
-        bool isMultiLinePosix = shellName is "bash" or "sh" or "zsh" && command.Contains('\n');
+        bool viaFile = NeedsFileDelivery(command);
+        bool isMultiLinePwsh = _isPwshFamily && viaFile;
+        bool isMultiLineCmd = shellName is "cmd" && viaFile;
+        bool isMultiLinePosix = shellName is "bash" or "sh" or "zsh" && viaFile;
         if (_isPwshFamily && !isMultiLinePwsh)
             RenderPwshCommandEcho(command);
 
@@ -3004,7 +3082,7 @@ public class ConsoleWorker
             // would otherwise replace with its own 0.
             ptyPayload = $". '{unixPath}'; __rp_ec=$?; rm -f '{unixPath}'; (exit $__rp_ec)" + enter;
         }
-        else if (command.Contains('\n') &&
+        else if (viaFile &&
                  _adapter?.Input.MultilineDelivery == "tempfile" &&
                  _adapter.Input.Tempfile?.InvocationTemplate is { } invocationTpl)
         {
@@ -3159,16 +3237,9 @@ public class ConsoleWorker
         try
         {
 
-        // Legacy clear_line: still useful as a belt-and-suspenders
-        // defense for characters that slipped into the line editor
-        // buffer before the hold gate was set. Eventually removable
-        // once the hold approach proves sufficient in the field.
-        var clearLine = _adapter?.Input.ClearLine;
-        if (!string.IsNullOrEmpty(clearLine))
-        {
-            try { await WriteToPty(clearLine, ct); }
-            catch { /* best-effort */ }
-        }
+        // Keys pressed before the hold gate was set sit in the line editor.
+        try { await ClearTypedInputAsync(ct); }
+        catch { /* best-effort */ }
 
         await WriteToPty(ptyPayload, ct);
 
@@ -3247,6 +3318,9 @@ public class ConsoleWorker
                 var partial = RenderPartialOutput(_tracker.GetCurrentCommandSnapshot(), _tracker.GetRecentOutputSnapshot);
                 if (_adapter?.Output.InputEchoStrategy == "deterministic_byte_match")
                     partial = EchoStripper.Strip(partial, CommandOutputFinalizer.ReplaceTempfilePaths(ptyPayload), enter);
+                // Given time, a shell that marks the start of a command and
+                // has not done so is still reading its input.
+                bool incompleteInput = timeoutMs >= 2000 && !_tracker.CommandStarted;
                 return SerializeResponse(w =>
                 {
                     w.WriteString("output", "");
@@ -3254,6 +3328,7 @@ public class ConsoleWorker
                     w.WriteNull("cwd");
                     w.WriteString("duration", (timeoutMs / 1000.0).ToString("F1"));
                     w.WriteBoolean("timedOut", true);
+                    if (incompleteInput) w.WriteBoolean("incompleteInput", true);
                     if (!string.IsNullOrEmpty(partial))
                         w.WriteString("partialOutput", partial);
                 });

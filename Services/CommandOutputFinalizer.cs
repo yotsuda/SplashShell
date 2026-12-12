@@ -191,7 +191,7 @@ internal static class CommandOutputFinalizer
     // print (/tmp/…, /mnt/c/…, /c/Users/…, 8.3 names, JSON-escaped `\\`).
     private static readonly Regex TempfilePath = new(
         "(?:" + Regex.Escape(Path.GetTempPath())
-            + @"|(?:[A-Za-z]:[\\/]|/)[^\s:""'<>|]*?)\.?splashshell-exec-\d+-[0-9a-fA-F]+\.(?:ps1|cmd|sh)",
+            + @"|(?:[A-Za-z]:[\\/]|/)[^\s:""'<>|]*?)\.?splashshell-exec-\d+-[0-9a-fA-F]+\.[a-z0-9]+",
         RegexOptions.Compiled);
 
     internal static string ReplaceTempfilePaths(string text)
@@ -275,6 +275,20 @@ internal static class EchoStripper
 
         if (sentInput.Length == 0) return output;
 
+        if (TryStrip(output, sentInput) is { } stripped) return stripped;
+
+        // Keys the user had typed were wiped right before the input: the
+        // console then draws the whole row again, prompt included.
+        var head = sentInput.AsSpan()[..Math.Min(sentInput.Length, 8)];
+        int lineEnd = output.IndexOf('\n');
+        int at = output.AsSpan(0, lineEnd < 0 ? output.Length : lineEnd).IndexOf(head, StringComparison.Ordinal);
+        if (at <= 0 || TryStrip(output[at..], sentInput) is not { } rest) return output;
+        // The echo is the end of its line; anything else is output.
+        return rest.Length == 0 || output[^(rest.Length + 1)] == '\n' ? rest : output;
+    }
+
+    private static string? TryStrip(string output, string sentInput)
+    {
         int oi = 0;
         int ci = 0;
         while (ci < sentInput.Length && oi < output.Length)
@@ -311,15 +325,24 @@ internal static class EchoStripper
                 }
             }
 
+            // A tab is shown as the spaces up to the next tab stop.
+            if (sentInput[ci] == '\t' && oc == ' ')
+            {
+                while (oi < output.Length && output[oi] == ' ') oi++;
+                ci++;
+                while (ci < sentInput.Length && sentInput[ci] is ' ' or '\t') ci++;
+                continue;
+            }
+
             if (oc != sentInput[ci])
-                return output;
+                return null;
 
             oi++;
             ci++;
         }
 
         if (ci < sentInput.Length)
-            return output;
+            return null;
 
         while (oi < output.Length && output[oi] is '\r' or '\n')
             oi++;

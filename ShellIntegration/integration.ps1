@@ -401,6 +401,14 @@ if (Get-Module PSReadLine) {
         }
     } catch { }
 
+    # splashshell presses F24 before it types a command, so that whatever the
+    # user has typed at the prompt does not become the start of that command.
+    try {
+        Set-PSReadLineKeyHandler -Key F24 -ScriptBlock {
+            [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+        }
+    } catch { }
+
     # Skip the internal `. 'C:\...\.splashshell-exec-*.ps1'; Remove-Item ...`
     # dot-source lines that splashshell uses to run multi-line AI commands.
     # Those are an implementation detail — the user pressing Up to recall

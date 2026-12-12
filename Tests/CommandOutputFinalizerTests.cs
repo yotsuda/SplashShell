@@ -141,6 +141,13 @@ public static class CommandOutputFinalizerTests
                 "echo: subsequent real output preserved");
         }
 
+        Assert(EchoStripper.Strip("C:\\x> echo hi\nhi", "echo hi\r", "\r") == "hi",
+            "echo-redraw: a prompt drawn again before the echo goes with it");
+        Assert(EchoStripper.Strip("157\n5", "5\r", "\r") == "157\n5",
+            "echo-redraw: the input found inside an output line is not an echo");
+        Assert(EchoStripper.Strip("select 'a    b';\na", "select 'a\tb';\r", "\r") == "a",
+            "echo-tab: a tab matches the spaces it is shown as");
+
         // Echo stripping fails closed when the head does not match —
         // returns original output, doesn't mangle it. Regression guard
         // for the "strip something that isn't the echo" bug.

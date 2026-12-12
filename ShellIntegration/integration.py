@@ -90,8 +90,13 @@ def _splashshell_exec_file(path):
     try:
         with open(path, "rb") as f:
             src = f.read()
-        code = compile(src, path, "exec")
-        exec(code, globals())
+        import ast as _ast
+        tree = _ast.parse(src, path)
+        # Show the value of a final expression, as the prompt would.
+        last = tree.body.pop() if tree.body and isinstance(tree.body[-1], _ast.Expr) else None
+        exec(compile(tree, path, "exec"), globals())
+        if last is not None:
+            exec(compile(_ast.Interactive([last]), path, "single"), globals())
     finally:
         try:
             _os.unlink(path)

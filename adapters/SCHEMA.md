@@ -388,7 +388,9 @@ input:
   execute_command, confirm the clear bytes wipe the buffer without syntax
   errors, then add the field. Adapters that haven't been verified should
   leave it null — "nothing written" means user-typed bytes still corrupt
-  the command, but no new corruption is introduced. The primary defense
+  the command, but no new corruption is introduced. On Windows the worker
+  clears the line of pwsh, cmd, python and sqlite3 by itself, with key
+  events (F24 bound to RevertLine; Escape for the rest). The primary defense
   against focus-induced contamination is the SW_SHOWNOACTIVATE spawn flag
   in ProcessLauncher, which prevents the new console window from stealing
   focus to begin with.

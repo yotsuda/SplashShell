@@ -104,6 +104,9 @@ probe:
   expect: '^2$'
 
 tests:
+  - name: tab_is_text_not_completion
+    eval: "echo a\tb\tP"
+    expect: '\Aa\s+b\s+P\s*\z'
   - name: echo_literal
     eval: "echo hello"
     expect: '^hello$'

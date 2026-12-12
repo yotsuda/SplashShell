@@ -407,6 +407,16 @@ public class ConsoleManager
             }
         }
 
+        // A window for a shell that is not installed would only flash up and
+        // go, and the wait below would run its full length.
+        var launchAdapter = AdapterRegistry.Default?.Find(shellFamily);
+        if (!File.Exists(resolvedShell))
+        {
+            var launch = launchAdapter?.ResolveLaunchExecutable();
+            if (launch?.ResolvedPath == null)
+                throw ConsoleNotReadyException.ShellNotFound(rawShell, launch?.Attempted);
+        }
+
         // Launch splashshell.exe --console mode with ConPTY.
         // Banner/reason passed as CLI args so the worker can display them before the first prompt.
         int pid = _launcher.LaunchConsoleWorker(ProxyPid, agentId, resolvedShell, cwd, banner, reason);
@@ -421,7 +431,12 @@ public class ConsoleManager
 
         try
         {
-            await WaitForPipeReadyAsync(pipeName, ConsoleReadyTimeout);
+            await WaitForPipeReadyAsync(pipeName, ConsoleReadyTimeout, () => IsProcessAlive(pid));
+        }
+        catch (EndOfStreamException)
+        {
+            ClearDeadConsole(agentId, pid);
+            throw ConsoleNotReadyException.ExitedAtStartup(displayName, shellFamily);
         }
         catch (TimeoutException)
         {
@@ -1137,7 +1152,8 @@ public class ConsoleManager
                 var shellFamily = _consoles.GetValueOrDefault(consolePid)?.ShellFamily;
                 MarkPipeBusy(agentId, consolePid);
                 var partial = response.TryGetProperty("partialOutput", out var poProp) ? poProp.GetString() : null;
-                return new ExecuteResult { Pid = consolePid, TimedOut = true, DisplayName = displayName, ShellFamily = shellFamily, Command = command, Notice = routingNotice, PartialOutput = partial };
+                var incomplete = response.TryGetProperty("incompleteInput", out var iiProp) && iiProp.ValueKind == JsonValueKind.True;
+                return new ExecuteResult { Pid = consolePid, TimedOut = true, DisplayName = displayName, ShellFamily = shellFamily, Command = command, Notice = routingNotice, PartialOutput = partial, IncompleteInput = incomplete };
             }
 
             // Worker reported that its shell process exited before the
@@ -1160,7 +1176,7 @@ public class ConsoleManager
                     Pid = consolePid,
                     Switched = true,
                     DisplayName = deadName,
-                    Output = $"Console {deadName} exited (shell process gone). Pipeline NOT executed — re-execute and splashshell will spin up a fresh console if needed.",
+                    Output = $"Console {deadName} closed: its shell exited while running this command. The next execute_command starts a fresh console.",
                 };
             }
 
@@ -1382,7 +1398,10 @@ public class ConsoleManager
     /// <paramref name="timeout"/>, so a silent peer, a garbage length or a
     /// wrong answer cannot hold this past the deadline (#14).
     /// </summary>
-    internal static async Task WaitForPipeReadyAsync(string pipeName, TimeSpan timeout)
+    /// <exception cref="EndOfStreamException">
+    /// <paramref name="isAlive"/> says the worker process is gone.
+    /// </exception>
+    internal static async Task WaitForPipeReadyAsync(string pipeName, TimeSpan timeout, Func<bool>? isAlive = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         TimeSpan Remaining() => deadline - DateTime.UtcNow;
@@ -1407,6 +1426,8 @@ public class ConsoleManager
             {
                 // Not there yet, not a worker, or not answering: try again.
             }
+            if (isAlive != null && !isAlive())
+                throw new EndOfStreamException($"The worker of '{pipeName}' exited before it was ready");
             var pause = Remaining() < TimeSpan.FromMilliseconds(300) ? Remaining() : TimeSpan.FromMilliseconds(300);
             if (pause > TimeSpan.Zero) await Task.Delay(pause);
         }
@@ -1907,6 +1928,67 @@ public class ConsoleManager
         {
             return new SendInputResult(pid.Value, displayName!, "error", ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Outcome of <see cref="CloseConsoleAsync"/>: "ok", "busy" (nothing was
+    /// closed) or "error".
+    /// </summary>
+    public record CloseConsoleResult(int Pid, string DisplayName, string Status, string? RunningCommand = null, string? Error = null);
+
+    /// <summary>
+    /// Close a console: its worker ends its shell and exits with code 0, so
+    /// the window goes too. Results still cached there are taken first and
+    /// come back with this tool call. Null when no console matches.
+    /// </summary>
+    public async Task<CloseConsoleResult?> CloseConsoleAsync(string agentId, string console, bool force)
+    {
+        await _toolLock.WaitAsync();
+        try
+        {
+            int pid;
+            string pipeName, displayName;
+            lock (_lock)
+            {
+                var match = ResolveConsoleSelector(agentId, console);
+                if (match == null || !_consoles.TryGetValue(match.Value, out var info) || info.OwnerAgentId != agentId)
+                    return null;
+                pid = match.Value;
+                pipeName = info.PipePath;
+                displayName = info.DisplayName;
+            }
+
+            try
+            {
+                KeepUndelivered(agentId, await DrainCachedOutputAsync(pipeName, pid));
+                var resp = await SendPipeRequestAsync(pipeName, w =>
+                {
+                    w.WriteString("type", "close");
+                    w.WriteBoolean("force", force);
+                }, TimeSpan.FromSeconds(5));
+
+                var status = resp.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "error";
+                if (status != "ok")
+                {
+                    var running = resp.TryGetProperty("runningCommand", out var rc) && rc.ValueKind == JsonValueKind.String ? rc.GetString() : null;
+                    var error = resp.TryGetProperty("error", out var er) ? er.GetString() : null;
+                    return new CloseConsoleResult(pid, displayName, status, running, error);
+                }
+            }
+            catch (Exception ex) when (IsProcessAlive(pid))
+            {
+                return new CloseConsoleResult(pid, displayName, "error", Error: ex.Message);
+            }
+            catch { /* it is gone already */ }
+
+            for (int i = 0; i < 100 && IsProcessAlive(pid); i++)
+                await Task.Delay(50);
+            if (IsProcessAlive(pid))
+                return new CloseConsoleResult(pid, displayName, "error", Error: "it was told to close but is still running");
+            ClearDeadConsole(agentId, pid);
+            return new CloseConsoleResult(pid, displayName, "ok");
+        }
+        finally { _toolLock.Release(); }
     }
 
     /// <summary>
@@ -2563,6 +2645,20 @@ public class ConsoleManager
         public ConsoleNotReadyException(int pid, string displayName, string shell, string? adapterName, string? promptPattern)
             : base(BuildMessage(pid, displayName, shell, adapterName, promptPattern)) { }
 
+        private ConsoleNotReadyException(string message) : base(message) { }
+
+        internal static ConsoleNotReadyException ShellNotFound(string shell, IEnumerable<string>? attempted)
+        {
+            var tried = string.Join(", ", (attempted ?? []).Where(a => !a.Equals(shell, StringComparison.OrdinalIgnoreCase)).Distinct());
+            return new($"Error: The shell '{shell}' was not found"
+                + (tried.Length > 0 ? $" (also looked for: {tried})" : "")
+                + ". Pass one that is installed (list_shells shows which are), or the full path of its executable.");
+        }
+
+        internal static ConsoleNotReadyException ExitedAtStartup(string displayName, string shell)
+            => new($"Error: The {shell} console {displayName} closed while it was starting: the shell could not be started, or it quit at once. "
+                + "Its log is in the temp directory (splashshell-worker-<pid>.log).");
+
         private static string BuildMessage(int pid, string displayName, string shell, string? adapterName, string? promptPattern)
         {
             var expects = promptPattern != null
@@ -2626,6 +2722,9 @@ public class ConsoleManager
         // (watch mode, interactive prompts) without waiting for
         // wait_for_completion to drain the full cached result.
         public string? PartialOutput { get; set; }
+        // On a timeout: the shell has the input but has not started to run
+        // it, so it is waiting for more (an unclosed quote).
+        public bool IncompleteInput { get; set; }
         // Free-form notice prepended to the response. Used to surface
         // out-of-band events like "the source console you came from has
         // been moved by the user, your last known cwd has been preserved".

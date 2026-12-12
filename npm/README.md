@@ -135,6 +135,7 @@ Tell the AI to drive a `groovysh` REPL for Spring Boot exploration, a `sqlite3` 
 | `wait_for_completion` | Block until busy consoles finish and retrieve cached output. |
 | `peek_console` | Read-only snapshot of what a console is displaying. Windows reads the screen buffer directly; Linux/macOS uses a VT interpreter. Reports busy/idle state, running command, and elapsed time. |
 | `send_input` | Send raw keystrokes to a **busy** console's PTY input. `\r` for Enter, `\x03` for Ctrl+C, `\x1b[A` for arrow up, etc. Max 256 chars. |
+| `close_console` | Close a console: its shell ends and its window closes. A busy console is closed only with `force`. (Killing the process instead can leave the window open with an exit-code message.) |
 
 Plus Claude Code–compatible file primitives: `read_file`, `write_file`, `edit_file`, `search_files`, `find_files`.
 

@@ -135,6 +135,7 @@ splashshell opens a **real, visible terminal window**. You see every AI command 
 | `wait_for_completion` | Block until busy consoles finish and retrieve cached output (use after a command times out). |
 | `peek_console` | Read-only snapshot of what a console is currently displaying. On Windows, reads the console screen buffer directly (exact match with the visible terminal). On Linux/macOS, uses a built-in VT terminal interpreter as fallback. Specify a console by display name, PID, or adapter name (when only one console runs it), or omit to peek at the active console. Reports busy/idle state, running command, and elapsed time. |
 | `send_input` | Send raw keystrokes to a **busy** console's PTY input. Use `\r` for Enter, `\x03` for Ctrl+C, `\x1b[A` for arrow up, etc. Rejected when the console is idle (use `execute_command` instead). Console must be specified explicitly — no implicit routing, for safety. Max 256 chars per call. |
+| `close_console` | Close a console: its shell ends and its window closes. A busy console is closed only with `force`. (Killing the process instead can leave the window open with an exit-code message.) |
 
 Status lines include the console name, shell family, exit code, duration, and current directory:
 
@@ -200,7 +201,7 @@ graph TB
 
     subgraph Proxy["splashshell proxy (stdio MCP server)"]
         CM["Console Manager<br/>(cwd tracking, re-claim,<br/>cache drain, switching)"]
-        Tools["list_shells<br/>start_console<br/>execute_command<br/>wait_for_completion<br/>peek_console / send_input<br/>read_file / write_file / edit_file<br/>search_files / find_files"]
+        Tools["list_shells<br/>start_console<br/>execute_command<br/>wait_for_completion<br/>peek_console / send_input<br/>close_console<br/>read_file / write_file / edit_file<br/>search_files / find_files"]
     end
 
     subgraph Consoles["Visible Console Windows (each runs splashshell --console)"]

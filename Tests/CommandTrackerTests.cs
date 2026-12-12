@@ -136,6 +136,44 @@ public class CommandTrackerTests
             Assert(!t.Busy, "bash: Busy cleared by OSC A");
         }
 
+        // Test 3b: the prompt returns without the command having run. bash
+        // sends D but no C for a syntax error or a comment; pwsh sends C but
+        // no D for a command its history does not take.
+        {
+            var t = new CommandTracker();
+            PrimeShellReady(t);
+            var (last, _) = CaptureSnapshot(t);
+            _ = t.RegisterCommand(Reg("echo a )"));
+            Assert(!t.CommandStarted, "no-run: not started while the input is being read");
+            t.FeedOutput("\r\nuser@host ~\r\n$ ");   // the rest of a slow prompt
+            t.FeedOutput("echo a )\r\nbash: syntax error near unexpected token `)'\r\n");
+            t.HandleEvent(Evt(OscParser.OscEventType.CommandFinished, exit: 2));
+            t.HandleEvent(Evt(OscParser.OscEventType.PromptStart));
+            Assert(last()?.ExitCode == 2, "no-run: a bash syntax error completes the command with its exit code");
+            Assert(last() is { } s && EchoStripper.Strip(Cleaned(s), s.PtyPayloadBaseline, "\r").StartsWith("bash: syntax error")
+                && s.InputEchoStrategy == "deterministic_byte_match",
+                "no-run: the error message is the output, without the echo");
+        }
+        {
+            var t = new CommandTracker();
+            PrimeShellReady(t);
+            var (last, _) = CaptureSnapshot(t);
+            _ = t.RegisterCommand(Reg("echo a )"));
+            t.FeedOutput("\r\n");
+            t.HandleEvent(Evt(OscParser.OscEventType.CommandFinished, exit: 0));
+            t.HandleEvent(Evt(OscParser.OscEventType.PromptStart));
+            Assert(last() == null, "no-run: a prompt from before the command was typed does not end it");
+        }
+        {
+            var t = new CommandTracker();
+            PrimeShellReady(t);
+            var (last, _) = CaptureSnapshot(t);
+            _ = t.RegisterCommand(Reg("#"));
+            t.HandleEvent(Evt(OscParser.OscEventType.CommandExecuted));
+            t.HandleEvent(Evt(OscParser.OscEventType.PromptStart));
+            Assert(last() != null, "no-run: pwsh's C without D completes the command");
+        }
+
         // Test 4: startup OSC B must NOT mark busy before the shell is ready.
         // Before the first OSC A there is no established baseline, and the
         // initial OSC B from integration scripts would otherwise race against

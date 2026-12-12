@@ -216,6 +216,8 @@ public class ShellTools
         if (string.IsNullOrWhiteSpace(shell))
             return "✗ `shell` is required. Pass shell=\"pwsh\" / \"bash\" / \"zsh\" / \"cmd\" / or a registered REPL adapter name (python, duckdb, psql, node, ...). Stating the target shell on every execute_command call prevents silent routing into whatever console happened to be active — a REPL you were just talking to could otherwise interpret your next shell pipeline as input.";
         var agentId = agent_id ?? "default";
+        if (string.IsNullOrWhiteSpace(pipeline))
+            return await AppendCachedOutputs(consoleManager, agentId, "Error: `pipeline` is empty. Nothing was run.", cancellationToken);
         ConsoleManager.ExecuteResult result;
         try
         {
@@ -234,6 +236,8 @@ public class ShellTools
             var shellInfo = result.ShellFamily != null ? $" ({result.ShellFamily})" : "";
             var cmd = CommandTracker.TruncateForStatusLine(result.Command);
             var header = $"⧗ {result.DisplayName}{shellInfo} | Status: Busy | Pipeline: {cmd}\nRelated tools (try in this order): peek_console (see what the console is showing right now), send_input (if peek reveals an interactive prompt / pager / stuck TUI), wait_for_completion (if the command is just long-running)";
+            if (result.IncompleteInput)
+                header = $"⧗ {result.DisplayName}{shellInfo} | Status: Busy | Pipeline: {cmd}\nThe shell has not started this command: most likely it is waiting for the rest of it (an unclosed quote, bracket or block). Send Ctrl+C (\\u0003) with send_input to cancel it, then run the corrected command.";
             if (!string.IsNullOrEmpty(result.PartialOutput))
             {
                 var partial = strip_ansi ? StripAnsi(result.PartialOutput) : result.PartialOutput;
@@ -426,6 +430,35 @@ public class ShellTools
         }
 
         return await AppendCachedOutputs(consoleManager, agentId, sb.ToString(), cancellationToken, excludePid: peek.Pid);
+    }
+
+    [McpServerTool]
+    [Description("Close a console you no longer need: its shell ends and its window closes. Do this instead of killing the process, which can leave the window open. A busy console is not closed unless `force` is true. Results not read yet are returned first.")]
+    public static async Task<string> CloseConsole(
+        ConsoleManager consoleManager,
+        [Description("Which console to close. Accepts a PID number, a display-name substring (e.g. \"Reggae\" matches \"#43060 Reggae\"), or an adapter name (e.g. \"python\") when only one console runs it.")]
+        string console,
+        [Description("Close it even while a command is running; the command is ended.")]
+        bool force = false,
+        [Description("Agent ID for sub-agent console isolation.")]
+        string? agent_id = null,
+        CancellationToken cancellationToken = default)
+    {
+        var agentId = agent_id ?? "default";
+        if (string.IsNullOrWhiteSpace(console))
+            return "Error: 'console' parameter is required. Specify the target console by display name or PID.";
+
+        var result = await consoleManager.CloseConsoleAsync(agentId, console, force);
+        var response = result switch
+        {
+            null => $"No console matches \"{console}\". Use the display name (e.g. \"Reggae\") or PID shown in previous tool responses.",
+            { Status: "ok" } => $"✓ Closed {result.DisplayName}.",
+            { Status: "busy" } => $"✗ {result.DisplayName} is busy"
+                + (string.IsNullOrEmpty(result.RunningCommand) ? " with a command the user typed" : $" ({CommandTracker.TruncateForStatusLine(result.RunningCommand)})")
+                + ". It was not closed. Wait for it, or pass force=true to end the command and close the console.",
+            _ => $"✗ {result.DisplayName} was not closed: {result.Error}",
+        };
+        return await AppendCachedOutputs(consoleManager, agentId, response, cancellationToken, excludePid: result?.Pid ?? 0);
     }
 
     /// <summary>

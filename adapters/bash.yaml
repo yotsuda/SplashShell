@@ -144,6 +144,16 @@ tests:
   - name: blank_lines_kept
     eval: "printf 'a\\n\\n\\nb\\n'"
     expect: '\Aa\n\n\nb\s*\z'
+  - name: tab_is_text_not_completion
+    eval: "printf '%s' 'a\tb' | tr '\\t' '+'"
+    expect: '\Aa\+b\s*\z'
+  - name: syntax_error_returns
+    eval: "echo a )"
+    expect: '\A[^\n]*syntax error'
+    expect_exit_code: 2
+  - name: comment_returns
+    eval: "# only a comment"
+    expect: '\A\s*\z'
   - name: multiline_exit_code_propagates
     eval: |
       echo a
