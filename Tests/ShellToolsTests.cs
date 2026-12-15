@@ -23,6 +23,21 @@ public static class ShellToolsTests
             else { fail++; Console.Error.WriteLine($"  FAIL: {name}"); }
         }
 
+        // --- Errors section: only errors the output does not show ---
+        {
+            var err = "Get-Item: Cannot find path 'C:\\nope' because it does not exist.";
+            Assert(ShellTools.FormatErrorsSection([err], 0, err + "\nafter") == "",
+                "errors: an error the output shows is not repeated");
+            Assert(ShellTools.FormatErrorsSection([err], 0, "Get-Item: Cannot find path 'C:\\nope' because it\ndoes not exist.\nafter") == "",
+                "errors: found in the output across a wrapped line");
+            Assert(ShellTools.FormatErrorsSection([err], 0, "after") == "\n\n--- errors (1) ---\n" + err,
+                "errors: a silenced error is listed");
+            Assert(ShellTools.FormatErrorsSection(["E1: shown", "E2: hidden"], 0, "E1: shown") == "\n\n--- errors not in the output above (1 of 2) ---\nE2: hidden",
+                "errors: header says how many were left out");
+            Assert(ShellTools.FormatErrorsSection([err], 3, err).Contains("3 newer error record(s) truncated."),
+                "errors: truncation is still reported when every shown error is in the output");
+        }
+
         // --- FilterStartupBanners: no-op when banner is absent ---
         // The fast-path early return must not touch normal output.
 

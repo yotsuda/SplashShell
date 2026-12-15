@@ -113,15 +113,33 @@ public class ShellTools
     // parseable list (especially valuable when strip_ansi=true removed
     // the SGR span cues the AI would otherwise use to pick error lines
     // out of stdout).
-    private static string FormatErrorsSection(IReadOnlyList<string>? messages, int truncatedCount = 0)
+    //
+    // An error the output already shows (the usual case: pwsh prints it)
+    // is left out, so the same text is not sent twice; the section then
+    // holds only errors the output does not show (-ErrorAction
+    // SilentlyContinue, 2>$null, a part of the output that was cut), and
+    // is omitted when there are none. Compared without whitespace, since
+    // the console wraps long error lines.
+    internal static string FormatErrorsSection(IReadOnlyList<string>? messages, int truncatedCount = 0, string? output = null)
     {
         if ((messages is null || messages.Count == 0) && truncatedCount == 0) return "";
-        var sb = new StringBuilder();
+        var total = messages?.Count ?? 0;
+        if (messages is not null && !string.IsNullOrEmpty(output))
+        {
+            var shownText = WithoutWhitespace(StripAnsi(output));
+            messages = messages.Where(m => !shownText.Contains(WithoutWhitespace(StripAnsi(m)), StringComparison.Ordinal)).ToList();
+        }
         var shown = messages?.Count ?? 0;
-        sb.Append("\n\n--- errors (");
+        if (shown == 0 && truncatedCount == 0) return "";
+        var sb = new StringBuilder();
+        sb.Append(shown < total ? "\n\n--- errors not in the output above (" : "\n\n--- errors (");
         if (truncatedCount > 0)
         {
-            sb.Append(shown).Append(" of ").Append(shown + truncatedCount);
+            sb.Append(shown).Append(" of ").Append(total + truncatedCount);
+        }
+        else if (shown < total)
+        {
+            sb.Append(shown).Append(" of ").Append(total);
         }
         else
         {
@@ -146,6 +164,13 @@ public class ShellTools
             sb.Append("... ").Append(truncatedCount)
               .Append(" newer error record(s) truncated.");
         }
+        return sb.ToString();
+    }
+
+    private static string WithoutWhitespace(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var c in s) if (!char.IsWhiteSpace(c)) sb.Append(c);
         return sb.ToString();
     }
 
@@ -254,7 +279,7 @@ public class ShellTools
             var body = string.IsNullOrEmpty(result.Output) ? "(no output)"
                      : strip_ansi ? StripAnsi(result.Output)
                      : result.Output;
-            response = $"{statusLine}\n\n{body}{FormatErrorsSection(result.ErrorMessages, result.TruncatedErrorCount)}";
+            response = $"{statusLine}\n\n{body}{FormatErrorsSection(result.ErrorMessages, result.TruncatedErrorCount, body)}";
         }
 
         // A routing notice (e.g. "source console was moved by user, your
@@ -301,7 +326,7 @@ public class ShellTools
                      : strip_ansi ? StripAnsi(r.Output)
                      : r.Output;
             sb.AppendLine(body);
-            var errSection = FormatErrorsSection(r.ErrorMessages, r.TruncatedErrorCount);
+            var errSection = FormatErrorsSection(r.ErrorMessages, r.TruncatedErrorCount, body);
             if (errSection.Length > 0) sb.Append(errSection);
             sb.AppendLine();
         }

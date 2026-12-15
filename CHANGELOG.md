@@ -4,6 +4,10 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 
 ## [Unreleased]
 
+### Changed
+
+- **The `--- errors ---` section lists only errors the output does not show.** Every pwsh error came twice: in the output, as pwsh printed it, and again in the section. An error found in the output (compared without whitespace, since the console wraps long lines) is now left out; the section remains for errors the output does not show, such as one silenced with `-ErrorAction SilentlyContinue`, headed `--- errors not in the output above (1 of 2) ---` when some were left out. The `Errors: N` count in the status line is unchanged.
+
 ### Fixed
 
 - **cmd reports exit codes.** Every cmd command came back as `Finished (exit code unavailable)`, because cmd's PROMPT cannot expand `%ERRORLEVEL%` when it is shown. Each AI command now runs as `prompt %SPLASHSHELL_PROMPT%& <command> & "%SPLASHSHELL_DONE%"`: the small batch file writes the exit code into the prompt and keeps `ERRORLEVEL` as the command left it, so `if errorlevel` in the next command still works. `cmd /c exit 3` is `Failed (exit 3)`, an unknown command `Failed (exit 9009)`, and multi-line commands report their last command's code (a non-ASCII one used to end with `del`'s 0). A command that does not reach the end of its line (a false `if`, or an `if … else` whose `else` takes the rest of the line) still reports `Finished (exit code unavailable)`. The wrapper is visible in the console.
