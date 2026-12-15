@@ -4246,9 +4246,10 @@ public class ConsoleWorker
     /// <summary>
     /// Send raw input to the PTY while a command is running. Rejects
     /// if the console is idle — use execute_command for that. The
-    /// input is written as-is: the caller is responsible for including
-    /// \r for Enter, \x03 for Ctrl+C, escape sequences for arrow keys,
-    /// etc. Capped at 256 chars to prevent accidental bulk injection.
+    /// input is written as-is (see <see cref="DecodeTextEscapes"/>): the
+    /// caller includes CR for Enter, U+0003 for Ctrl+C, escape sequences
+    /// for arrow keys, etc. Capped at 256 chars to prevent accidental
+    /// bulk injection.
     /// </summary>
     private async Task<JsonElement> HandleSendInputAsync(JsonElement request, CancellationToken ct)
     {
@@ -4262,11 +4263,7 @@ public class ConsoleWorker
         if (input.Length > 256)
             return SerializeResponse(w => { w.WriteString("status", "error"); w.WriteString("error", $"Input too long ({input.Length} chars, max 256)"); });
 
-        // Interpret C-style escape sequences so the AI can express
-        // control characters naturally: \r for Enter, \n for LF,
-        // \t for Tab, \x03 or \u0003 for Ctrl+C, \x1b for ESC, \\ for
-        // literal \.
-        var unescaped = UnescapeInput(input);
+        var unescaped = DecodeTextEscapes(input);
         await WriteToPty(unescaped, ct);
         Log($"SendInput: {EscapeForLog(unescaped)}");
 
@@ -4277,39 +4274,57 @@ public class ConsoleWorker
         });
     }
 
-    internal static string UnescapeInput(string input)
+    /// <summary>
+    /// send_input's input arrives JSON-decoded, and is sent as it is.
+    /// Some clients pass the escapes on as text, though, so Ctrl+C
+    /// would be typed as the six characters <c>\u0003</c>. When the
+    /// input holds no control character of its own (a decoded one means
+    /// the client decoded), two forms are still read as escapes:
+    /// <list type="bullet">
+    /// <item><c>\uXXXX</c> or <c>\xHH</c> naming a control character
+    /// (below U+0020, or DEL), such as <c>\u0003</c> or <c>\x1b</c>;</item>
+    /// <item><c>\r</c> and <c>\n</c> at the very end, as Enter.</item>
+    /// </list>
+    /// Nothing else changes, so a Windows path keeps its backslashes:
+    /// <c>C:\projects\app\temp</c> is typed as it is, where <c>\a</c>
+    /// and <c>\t</c> used to become BEL and Tab (#31).
+    /// </summary>
+    internal static string DecodeTextEscapes(string input)
     {
-        var sb = new StringBuilder(input.Length);
-        for (int i = 0; i < input.Length; i++)
+        foreach (var ch in input)
+            if (IsControl(ch)) return input;
+
+        // Trailing \r / \n escapes: Enter at the end of the input.
+        var end = input.Length;
+        var tail = new StringBuilder();
+        while (end >= 2 && input[end - 2] == '\\' && (input[end - 1] == 'r' || input[end - 1] == 'n')
+               && (end < 3 || input[end - 3] != '\\'))
         {
-            if (input[i] == '\\' && i + 1 < input.Length)
+            tail.Insert(0, input[end - 1] == 'r' ? '\r' : '\n');
+            end -= 2;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        for (int i = 0; i < end; i++)
+        {
+            if (input[i] == '\\' && i + 1 < end)
             {
-                switch (input[i + 1])
+                var digits = input[i + 1] == 'u' ? 4 : input[i + 1] == 'x' ? 2 : 0;
+                if (digits > 0 && i + 1 + digits < end
+                    && ushort.TryParse(input.AsSpan(i + 2, digits), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var code)
+                    && IsControl((char)code))
                 {
-                    case 'r': sb.Append('\r'); i++; break;
-                    case 'n': sb.Append('\n'); i++; break;
-                    case 't': sb.Append('\t'); i++; break;
-                    case 'a': sb.Append('\a'); i++; break;
-                    case '\\': sb.Append('\\'); i++; break;
-                    case 'x' when i + 3 < input.Length:
-                        var hex = input.Substring(i + 2, 2);
-                        if (byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var b))
-                        { sb.Append((char)b); i += 3; }
-                        else sb.Append(input[i]);
-                        break;
-                    case 'u' when i + 5 < input.Length
-                        && ushort.TryParse(input.AsSpan(i + 2, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var u):
-                        sb.Append((char)u); i += 5;
-                        break;
-                    default: sb.Append(input[i]); break;
+                    sb.Append((char)code);
+                    i += 1 + digits;
+                    continue;
                 }
             }
-            else
-            {
-                sb.Append(input[i]);
-            }
+            sb.Append(input[i]);
         }
+        sb.Append(tail);
         return sb.ToString();
+
+        static bool IsControl(char c) => c < ' ' || c == '\x7f';
     }
 
     /// <summary>

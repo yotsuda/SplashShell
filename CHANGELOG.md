@@ -2,6 +2,12 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`send_input` keeps the backslashes of a Windows path.** The input was unescaped a second time after JSON had decoded it, so `C:\projects\app\temp` reached the console with `\a` as BEL (Ctrl+G, which opens the editor in some TUIs) and `\t` as Tab; `\r` and `\n` inside the text were Enter, `\x64` became `d` and a UNC path lost a backslash. The input is now sent as it is. For clients that pass escapes on as text, input with no control character of its own still has `\u0003` / `\x1b` (escapes naming a control character) and a trailing `\r` / `\n` read as keys; nothing else. ([#31](https://github.com/yotsuda/SplashShell/issues/31))
+
 ## [0.16.0] - 2026-12-15
 
 ### Added

@@ -13,7 +13,7 @@ namespace SplashShell.Tests;
 public class ConsoleWorkerTests
 {
     /// <summary>
-    /// Quick unit tests for UnescapeInput — runs without PTY/pipe setup.
+    /// Quick unit tests — run without PTY/pipe setup.
     /// </summary>
     public static void RunUnitTests()
     {
@@ -27,20 +27,23 @@ public class ConsoleWorkerTests
 
         Console.WriteLine("=== ConsoleWorker Unit Tests ===");
 
-        // UnescapeInput
-        Assert(ConsoleWorker.UnescapeInput("hello") == "hello", "unescape: plain text unchanged");
-        Assert(ConsoleWorker.UnescapeInput("abc\\r") == "abc\r", "unescape: \\r → CR");
-        Assert(ConsoleWorker.UnescapeInput("abc\\n") == "abc\n", "unescape: \\n → LF");
-        Assert(ConsoleWorker.UnescapeInput("abc\\t") == "abc\t", "unescape: \\t → TAB");
-        Assert(ConsoleWorker.UnescapeInput("\\x03") == "\x03", "unescape: \\x03 → ETX");
-        Assert(ConsoleWorker.UnescapeInput("\\x1b[A") == "\x1b[A", "unescape: \\x1b[A → ESC[A");
-        Assert(ConsoleWorker.UnescapeInput("a\\\\b") == "a\\b", "unescape: \\\\\\\\ → literal backslash");
-        Assert(ConsoleWorker.UnescapeInput("\\r").Length == 1, "unescape: \\r length is 1");
-        Assert(ConsoleWorker.UnescapeInput("\\x03").Length == 1, "unescape: \\x03 length is 1");
+        // DecodeTextEscapes: send_input escapes a client passed on as text
+        Assert(ConsoleWorker.DecodeTextEscapes("hello") == "hello", "send_input: plain text unchanged");
+        Assert(ConsoleWorker.DecodeTextEscapes("abc\\r") == "abc\r", "send_input: trailing \\r → CR");
+        Assert(ConsoleWorker.DecodeTextEscapes("abc\\r\\n") == "abc\r\n", "send_input: trailing \\r\\n → CRLF");
+        Assert(ConsoleWorker.DecodeTextEscapes("\\x03") == "\x03", "send_input: \\x03 → ETX");
+        Assert(ConsoleWorker.DecodeTextEscapes("\\x1b[A") == "\x1b[A", "send_input: \\x1b[A → ESC[A");
         var etx = ((char)3).ToString();
-        Assert(ConsoleWorker.UnescapeInput("\\" + "u0003") == etx, "unescape: backslash-u0003 is Ctrl+C");
-        Assert(ConsoleWorker.UnescapeInput("a\\" + "u001b[Ab") == "a" + (char)27 + "[Ab", "unescape: backslash-u001b inside text");
-        Assert(ConsoleWorker.UnescapeInput("C:\\users") == "C:\\users", "unescape: backslash-u without 4 hex digits stays");
+        Assert(ConsoleWorker.DecodeTextEscapes("\\" + "u0003") == etx, "send_input: backslash-u0003 is Ctrl+C");
+        Assert(ConsoleWorker.DecodeTextEscapes("a\\" + "u001b[Ab") == "a" + (char)27 + "[Ab", "send_input: backslash-u001b inside text");
+        Assert(ConsoleWorker.DecodeTextEscapes("C:\\users") == "C:\\users", "send_input: backslash-u without 4 hex digits stays");
+        // #31: Windows paths keep their backslashes
+        Assert(ConsoleWorker.DecodeTextEscapes("C:\\projects\\app\\temp\\new\\x64") == "C:\\projects\\app\\temp\\new\\x64",
+            "send_input: \\a \\t \\n \\x64 inside a path stay text");
+        Assert(ConsoleWorker.DecodeTextEscapes("\\\\server\\share") == "\\\\server\\share", "send_input: UNC path keeps its double backslash");
+        Assert(ConsoleWorker.DecodeTextEscapes("C:\\projects\\app\\repo\r") == "C:\\projects\\app\\repo\r",
+            "send_input: decoded input (has a CR) is sent as it is");
+        Assert(ConsoleWorker.DecodeTextEscapes("a\\\\r") == "a\\\\r", "send_input: escaped backslash before r is not Enter");
 
         // Peek: emoji the console API cannot return
         var bad = ((char)0xFFFD).ToString();
