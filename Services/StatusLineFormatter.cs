@@ -64,11 +64,11 @@ internal static class StatusLineFormatter
         // carries the non-zero signal there.
         var lastExitInfo = lastExitCode > 0 ? $" | LastExit: {lastExitCode}" : "";
 
-        // cmd.exe can't expose real %ERRORLEVEL% through its PROMPT,
-        // so the worker always reports ExitCode=0 for cmd. Render a
-        // neutral "Finished" line with no success marker so the AI
-        // doesn't assume every cmd command succeeded.
-        if (shellFamily == "cmd")
+        // The shell gave no exit code (a cmd command that never reached
+        // the end of its line, such as a false `if`): a neutral
+        // "Finished" line with no success marker, so the AI does not
+        // take it for a success.
+        if (exitCode == OscParser.UnknownExitCode)
             return $"○ {identity}{shell} | Status: Finished (exit code unavailable) | Pipeline: {cmd} | Duration: {duration}s{cwdInfo}";
 
         // Three outcomes for shells that report exit codes:

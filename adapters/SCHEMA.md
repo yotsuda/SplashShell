@@ -594,7 +594,7 @@ Feature flags that the runtime and MCP clients can query.
 | `meta_commands` | bool | `commands` section is populated and usable |
 | `auto_modes` | bool | Adapter has modes with `auto_enter: true` — clients must re-check mode each turn |
 | `async_output` | bool | Background concurrency can produce output between commands |
-| `exit_code` | `true` \| `false` \| `unreliable` | Exit code fidelity. `unreliable` means always 0 (cmd's limitation) |
+| `exit_code` | `true` \| `false` \| `unreliable` | Exit code fidelity. `unreliable` means always 0. An OSC `D` whose payload is not a number (cmd's unexpanded `%ERRORLEVEL%`) is reported as "exit code unavailable" |
 | `cwd_tracking` | bool | Adapter emits cwd updates via OSC P (or equivalent) |
 | `cwd_format` | `windows_native` \| `posix` \| `none` | Shape of reported cwd strings. `windows_native` (`C:\foo`) can be passed to CreateProcess's `lpCurrentDirectory` directly; `posix` (`/mnt/c/foo`, `/home/u`) forces splashshell to inject a `cd` preamble at the command level when spawning a replacement console. Only meaningful when `cwd_tracking: true`. |
 | `job_control` | bool | `&`, `fg`, `bg`, Ctrl-Z suspend work |

@@ -161,7 +161,7 @@ Status lines include console name, shell family, exit code, duration, and cwd:
 
 ## Known limitations
 
-- **cmd.exe exit codes always read as 0** — cmd's `PROMPT` can't expand `%ERRORLEVEL%` at display time, so AI commands show as `Finished (exit code unavailable)`. Use `pwsh` or `bash` for exit-code-aware work.
+- **cmd.exe exit codes come through a visible wrapper** — cmd's `PROMPT` can't expand `%ERRORLEVEL%` when it is shown, so each AI command runs as `prompt %SPLASHSHELL_PROMPT%& <command> & "%SPLASHSHELL_DONE%"`, which writes the exit code into the prompt; you see that line in the console. A false `if` reports `Finished (exit code unavailable)`.
 - **Don't `Remove-Module PSReadLine -Force` inside a pwsh session** — PSReadLine's background reader threads survive module unload and steal console input, hanging the next AI command. Not recoverable.
 
 ## Migration

@@ -45,6 +45,24 @@ public class ConsoleWorkerTests
             "send_input: decoded input (has a CR) is sent as it is");
         Assert(ConsoleWorker.DecodeTextEscapes("a\\\\r") == "a\\\\r", "send_input: escaped backslash before r is not Enter");
 
+        // cmd exit codes: OSC D with %ERRORLEVEL% unexpanded is unknown,
+        // the done batch writes the code in and keeps ERRORLEVEL.
+        {
+            var p = new OscParser();
+            var ev = p.Parse("\x1b]633;D;%ERRORLEVEL%\x1b\\").Events;
+            Assert(ev.Count == 1 && ev[0].ExitCode == OscParser.UnknownExitCode, "cmd: D;%ERRORLEVEL% is an unknown exit code");
+            ev = p.Parse("\x1b]633;D;3\x1b\\\x1b]633;D\x07").Events;
+            Assert(ev.Count == 2 && ev[0].ExitCode == 3 && ev[1].ExitCode == 0, "cmd: D;3 is 3, a bare D is 0");
+            Assert(StatusLineFormatter.Format("x", OscParser.UnknownExitCode, "0.1", null, "cmd", "#1 A", 0, 0).Contains("Finished (exit code unavailable)"),
+                "cmd: unknown exit code renders as unavailable");
+            Assert(StatusLineFormatter.Format("x", 3, "0.1", null, "cmd", "#1 A", 0, 0).Contains("Failed (exit 3)"),
+                "cmd: a known exit code renders like any shell's");
+            Assert(ConsoleWorker.BuildCmdDoneBatch("$E]633;D;%ERRORLEVEL%$E\\$P$G") == "@prompt $E]633;D;%ERRORLEVEL%$E\\$P$G& exit /b %ERRORLEVEL%\r\n",
+                "cmd: done batch sets the prompt and keeps ERRORLEVEL on one line");
+            Assert(ConsoleWorker.CmdExitCodeLine("echo hi") == "prompt %SPLASHSHELL_PROMPT%& echo hi & \"%SPLASHSHELL_DONE%\"",
+                "cmd: the command line resets the prompt first and runs the done batch last");
+        }
+
         // Peek: emoji the console API cannot return
         var bad = ((char)0xFFFD).ToString();
         Assert(ConsoleWorker.RestoreEmoji($"> x\n名前:{bad}さん\n{bad}", () => "名前:😀さん\n🎉") == "> x\n名前:😀さん\n🎉",

@@ -53,6 +53,13 @@ public class OscParser
     private string _buffer = "";
 
     /// <summary>
+    /// Exit code of a command whose shell reported none it could give
+    /// (OSC D with text that is not a number). Shown as "exit code
+    /// unavailable" in the status line.
+    /// </summary>
+    public const int UnknownExitCode = int.MinValue;
+
+    /// <summary>
     /// A parsed OSC event. <see cref="TextOffset"/> is the index into
     /// <see cref="ParseResult.Cleaned"/> where this event fired — i.e. the
     /// number of cleaned bytes that came before it in the byte stream. It
@@ -204,7 +211,10 @@ public class OscParser
             'A' => new OscEvent(OscEventType.PromptStart),
             'B' => new OscEvent(OscEventType.CommandInputStart),
             'C' => new OscEvent(OscEventType.CommandExecuted),
-            'D' => new OscEvent(OscEventType.CommandFinished, data != null && int.TryParse(data, out var ec) ? ec : 0),
+            // D alone is 0; D with text that is not a number (cmd's literal
+            // %ERRORLEVEL%) is a code the shell could not give.
+            'D' => new OscEvent(OscEventType.CommandFinished,
+                string.IsNullOrEmpty(data) ? 0 : int.TryParse(data, out var ec) ? ec : UnknownExitCode),
             'E' => new OscEvent(OscEventType.ErrorCount, ErrorCount: data != null && int.TryParse(data, out var n) ? n : 0),
             'L' => new OscEvent(OscEventType.LastExitCode, LastExitCode: data != null && int.TryParse(data, out var lec) ? lec : 0),
             'R' => new OscEvent(OscEventType.ErrorMessage, ErrorMessage: DecodeBase64Utf8(data)),

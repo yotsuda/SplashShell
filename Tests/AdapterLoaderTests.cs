@@ -115,8 +115,11 @@ public static class AdapterLoaderTests
                 "cmd: init.strategy == prompt_variable");
             Assert(cmd.Init.HookType == "none",
                 "cmd: init.hook_type == none (no preexec available)");
-            Assert(cmd.Capabilities.ExitCode == "unreliable",
-                "cmd: capabilities.exit_code == unreliable");
+            Assert(cmd.Capabilities.ExitCode == "true",
+                "cmd: capabilities.exit_code == true");
+            Assert(cmd.Process.PromptTemplate!.Contains("D;%ERRORLEVEL%")
+                && cmd.Process.CommandTemplate.Contains("%SPLASHSHELL_PROMPT%"),
+                "cmd: the prompt reaches cmd through SPLASHSHELL_PROMPT, with D;%ERRORLEVEL% unexpanded");
             Assert(cmd.Output.InputEchoStrategy == "deterministic_byte_match",
                 "cmd: output.input_echo_strategy == deterministic_byte_match");
             Assert(cmd.Capabilities.UserBusyDetection == "process_polling",

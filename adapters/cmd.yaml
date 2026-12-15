@@ -7,15 +7,20 @@ license: proprietary
 family: shell
 
 process:
-  # cmd has no preexec hook and no way to expand %ERRORLEVEL% at PROMPT
-  # display time, so integration is delivered entirely via the PROMPT
-  # variable expansion: P (cwd) -> D;0 (fake finished, always 0) -> A
-  # (prompt ready). OSC C cannot be emitted at the right moment, so the
-  # runtime must use deterministic input-echo stripping instead of OSC
-  # boundaries, and the user-busy detector falls back to CPU + child
-  # process polling.
-  command_template: '"{shell_path}" /q /k "prompt {prompt_template}"'
-  prompt_template: "$E]633;P;Cwd=$P$E\\$E]633;D;0$E\\$E]633;A$E\\$P$G$S"
+  # cmd has no preexec hook, so integration is delivered entirely via the
+  # PROMPT: P (cwd) -> D (finished) -> A (prompt ready). PROMPT cannot
+  # expand %ERRORLEVEL% when it is shown, so D carries that text, read as
+  # "exit code unavailable"; the runtime passes prompt_template to cmd as
+  # SPLASHSHELL_PROMPT (an environment variable, so the /k line does not
+  # expand %ERRORLEVEL% either) and runs each AI command as
+  #   prompt %SPLASHSHELL_PROMPT%& <command> & "%SPLASHSHELL_DONE%"
+  # where SPLASHSHELL_DONE is a .bat that sets the prompt again with the
+  # exit code written in and keeps ERRORLEVEL as it was. OSC C cannot be
+  # emitted at the right moment, so the runtime uses deterministic
+  # input-echo stripping instead of OSC boundaries, and the user-busy
+  # detector falls back to CPU + child process polling.
+  command_template: '"{shell_path}" /q /k "prompt %SPLASHSHELL_PROMPT%"'
+  prompt_template: "$E]633;P;Cwd=$P$E\\$E]633;D;%ERRORLEVEL%$E\\$E]633;A$E\\$P$G$S"
   inherit_environment: true
   env: {}
   encoding: utf-8
@@ -84,7 +89,7 @@ capabilities:
   meta_commands: false
   auto_modes: false
   async_output: false
-  exit_code: unreliable      # always reported as 0 -- cmd limitation
+  exit_code: true            # AI commands only, through SPLASHSHELL_DONE
   cwd_tracking: true
   cwd_format: windows_native
   job_control: false
@@ -119,14 +124,18 @@ tests:
     setup: "cd %TEMP%"
     eval: "cd"
     expect_cwd_update: true
-  - name: exit_code_always_zero
-    # Document the limitation explicitly in the contract tests so any
-    # future "exit code fix" is forced to confront it. cmd cannot report
-    # real exit codes without external cooperation (a DOSKEY macro or
-    # wrapper script would break PROMPT-based integration).
-    eval: "dir /does/not/exist 2>nul"
+  - name: exit_code_reported
+    eval: "cmd /c exit 3"
+    expect_exit_code: 3
+  - name: exit_code_zero_after_failure
+    setup: "cmd /c exit 5"
+    eval: "echo ok"
+    expect: '^ok$'
     expect_exit_code: 0
-    exit_code_is_unreliable: true
+  - name: errorlevel_kept_for_next_command
+    setup: "cmd /c exit 4"
+    eval: "if errorlevel 4 (echo four) else (echo other)"
+    expect: '^four$'
 
 # No integration_script -- cmd's PROMPT variable carries the entire
 # integration via the prompt_template above. This is the only family

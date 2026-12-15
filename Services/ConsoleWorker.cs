@@ -132,6 +132,30 @@ public class ConsoleWorker
     private bool _regexFirstPromptSeen;
     private readonly CommandTracker _tracker = new() { OutputMayFollowPrompt = ConPtyPaintsAfterMarkers };
 
+    // cmd: the batch file SPLASHSHELL_DONE names (see CmdExitCodeSuffix).
+    private string? _cmdDoneFile;
+
+    /// <summary>
+    /// cmd's PROMPT cannot expand %ERRORLEVEL% when it is shown, so its
+    /// OSC D carries the text <c>%ERRORLEVEL%</c>, read as an unknown exit
+    /// code. Each AI command is followed by this batch file, which sets the
+    /// prompt again with the code written in and ends with that same
+    /// code, so ERRORLEVEL is what the command left. One line: a .bat
+    /// expands it whole before running it, before PROMPT could reset
+    /// ERRORLEVEL.
+    /// </summary>
+    internal static string BuildCmdDoneBatch(string promptTemplate)
+        => $"@prompt {promptTemplate}& exit /b %ERRORLEVEL%\r\n";
+
+    /// <summary>
+    /// Wrap a cmd command line so its prompt reports its exit code: the
+    /// prompt is reset first (so a command that never reaches the end of
+    /// the line, such as a false <c>if</c>, reports no code rather than an
+    /// earlier command's), and SPLASHSHELL_DONE runs after it.
+    /// </summary>
+    internal static string CmdExitCodeLine(string line)
+        => $"prompt %SPLASHSHELL_PROMPT%& {line} & \"%SPLASHSHELL_DONE%\"";
+
     /// <summary>
     /// Windows 10's ConPTY passes OSC sequences on as they come but paints
     /// text on its next frame, so a command's output can arrive after the
@@ -500,6 +524,31 @@ public class ConsoleWorker
         int cols = Console.WindowWidth > 0 ? Console.WindowWidth : 120;
         int rows = Console.WindowHeight > 0 ? Console.WindowHeight : 30;
         var envOverrides = _adapter?.Process.Env;
+
+        // cmd: the prompt (SPLASHSHELL_PROMPT) and the batch file that puts
+        // the exit code into it (SPLASHSHELL_DONE). See CmdExitCodeLine.
+        if (_shellFamily == "cmd" && _adapter?.Process.PromptTemplate is { Length: > 0 } cmdPrompt)
+        {
+            // Named after its content, so consoles share one file and none
+            // is left behind per console.
+            var doneBatch = BuildCmdDoneBatch(cmdPrompt);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(doneBatch)))[..12];
+            _cmdDoneFile = Path.Combine(Path.GetTempPath(), $"splashshell-cmd-done-{hash}.bat");
+            if (!File.Exists(_cmdDoneFile))
+            {
+                // Written aside and moved in, so a console starting at the
+                // same moment never runs a half-written file.
+                var staging = _cmdDoneFile + $".{Environment.ProcessId}.tmp";
+                await File.WriteAllTextAsync(staging, doneBatch, ct);
+                try { File.Move(staging, _cmdDoneFile); }
+                catch (IOException) { try { File.Delete(staging); } catch { } }
+            }
+            envOverrides = new Dictionary<string, string>(envOverrides ?? new Dictionary<string, string>())
+            {
+                ["SPLASHSHELL_PROMPT"] = cmdPrompt,
+                ["SPLASHSHELL_DONE"] = _cmdDoneFile,
+            };
+        }
 
         // init.delivery: rc_file — stage the integration script as a
         // shell-specific rc file that the interpreter sources on its own
@@ -897,14 +946,14 @@ public class ConsoleWorker
         }
 
         // cmd.exe: set PROMPT with OSC 633 markers via /k at startup.
-        // The D;0 between P and A is a fake CommandFinished marker so the AI
-        // command tracker resolves. cmd has no way to expand %ERRORLEVEL% at
-        // PROMPT-display time, so the reported exit code is always 0 — a
-        // documented limitation. Without this marker, AI commands hang
-        // forever because Resolve() requires _commandEnd >= 0.
+        // The D between P and A is the CommandFinished marker the AI command
+        // tracker needs to resolve. cmd cannot expand %ERRORLEVEL% when the
+        // prompt is shown, so the adapter's D carries that text and each AI
+        // command puts the real code in (CmdExitCodeLine); the adapter's
+        // command_template reads the prompt from SPLASHSHELL_PROMPT.
         //
-        // Milestone 2e-2: command_template + prompt_template come from the
-        // adapter. The prompt_template payload is substituted into the outer
+        // command_template + prompt_template come from the adapter. The
+        // prompt_template payload is substituted into the outer
         // command_template first (so any literal braces in it don't collide
         // with subsequent {shell_path} expansion).
         if (shellName is "cmd")
@@ -2887,7 +2936,9 @@ public class ConsoleWorker
         foreach (var b in bodies)
             sb.Append($"if \"%__rp_cp%\"==\"{b.CodePage}\" (call \"%~dp0{Path.GetFileName(b.Path)}\") else ");
         sb.Append("echo splashshell: not run. The command has characters that this console's code page, %__rp_cp%, cannot show in a batch file. Send its lines one at a time, or run chcp 65001 first.\r\n");
-        sb.Append("del " + string.Join(' ', bodies.Select(b => $"\"%~dp0{Path.GetFileName(b.Path)}\"")) + "\r\n");
+        // One line, expanded before del runs: the command's exit code, not
+        // del's, is what the batch ends with.
+        sb.Append("del " + string.Join(' ', bodies.Select(b => $"\"%~dp0{Path.GetFileName(b.Path)}\"")) + " & exit /b %ERRORLEVEL%\r\n");
         return [(main, utf8.GetBytes(sb.ToString())), .. bodies.Select(b => (b.Path, b.Content))];
     }
 
@@ -3058,7 +3109,10 @@ public class ConsoleWorker
             foreach (var (path, content) in files)
                 await File.WriteAllBytesAsync(path, content, ct);
             var tmpFile = files[0].Path;
-            ptyPayload = $"call \"{tmpFile}\" & del \"{tmpFile}\"" + enter;
+            // del resets ERRORLEVEL, so the exit code is taken before it.
+            ptyPayload = _cmdDoneFile is null
+                ? $"call \"{tmpFile}\" & del \"{tmpFile}\"" + enter
+                : $"prompt %SPLASHSHELL_PROMPT%& call \"{tmpFile}\" & \"%SPLASHSHELL_DONE%\" & del \"{tmpFile}\"" + enter;
         }
         else if (isMultiLinePosix)
         {
@@ -3121,6 +3175,10 @@ public class ConsoleWorker
             if (!body.EndsWith('\n')) body += "\n";
             await File.WriteAllTextAsync(tmpFile, body, ct);
             ptyPayload = ExpandTemplate(invocationTpl, ("path", tmpFile)) + enter;
+        }
+        else if (shellName is "cmd" && _cmdDoneFile is not null)
+        {
+            ptyPayload = CmdExitCodeLine(command) + enter;
         }
         else
         {
