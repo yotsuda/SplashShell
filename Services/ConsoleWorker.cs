@@ -130,7 +130,19 @@ public class ConsoleWorker
     private readonly string? _regexContinuationEscape;
     private bool _regexContinuationEscapeSent;
     private bool _regexFirstPromptSeen;
-    private readonly CommandTracker _tracker = new();
+    private readonly CommandTracker _tracker = new() { OutputMayFollowPrompt = ConPtyPaintsAfterMarkers };
+
+    /// <summary>
+    /// Windows 10's ConPTY passes OSC sequences on as they come but paints
+    /// text on its next frame, so a command's output can arrive after the
+    /// OSC D / OSC A that end it (#20, #21). Windows 11's keeps the order.
+    /// </summary>
+    internal static readonly bool ConPtyPaintsAfterMarkers =
+        OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+
+    // How long the capture must be quiet after OSC A before a console
+    // that paints after the markers is taken to have sent everything.
+    private const int LateOutputSettleMs = 100;
 
     // Live VT-100 interpreter fed from ReadOutputLoop — the authoritative
     // cursor that AnswerAndStripTerminalQueries reads on Unix when replying
@@ -3586,7 +3598,14 @@ public class ConsoleWorker
             // until DetachSettlingCapture fires below — that's what
             // lets the poll observe real growth instead of a frozen
             // length.
-            if (!_isPwshFamily && snapshot.PostPromptSettleMs > 0)
+            // A console that paints after the markers (Windows 10) can
+            // still be sending the output itself: wait for it in every
+            // shell, and keep what follows OSC A, cutting the prompt off
+            // below instead.
+            bool lateOutput = ConPtyPaintsAfterMarkers && snapshot.PromptStartOffset.HasValue;
+            if (lateOutput)
+                await WaitCaptureStable(snapshot.Capture, Math.Max(snapshot.PostPromptSettleMs, LateOutputSettleMs));
+            else if (!_isPwshFamily && snapshot.PostPromptSettleMs > 0)
                 await WaitCaptureStable(snapshot.Capture, snapshot.PostPromptSettleMs);
 
             // Cut the tracker's write path to the capture before we
@@ -3618,10 +3637,29 @@ public class ConsoleWorker
             // prompt chars immediately after OSC A. Fall back to the
             // capture's total length when PromptStartOffset is
             // absent (early-exit paths that bypass OSC A).
-            var cutoff = snapshot.PromptStartOffset ?? snapshot.Capture.Length;
+            var cutoff = lateOutput ? snapshot.Capture.Length : snapshot.PromptStartOffset ?? snapshot.Capture.Length;
             var effectiveEnd = Math.Min(
                 Math.Max(snapshot.CommandEnd, snapshot.Capture.Length),
                 cutoff);
+
+            // With late output, the text ends with the new prompt, and the
+            // console may have painted the echoed command line only now.
+            // The prompt is the last line of what followed OSC A.
+            // The echo is dropped here only for adapters that leave it to the
+            // OSC markers, and only when the console did not paint it
+            // before OSC C (then it is not in the output window).
+            string? latePrompt = null;
+            bool dropLateEcho = false;
+            if (lateOutput)
+            {
+                var promptStart = snapshot.PromptStartOffset!.Value;
+                var afterPrompt = CommandOutputFinalizer.Clean(snapshot.Capture, promptStart, snapshot.Capture.Length);
+                latePrompt = LastLinePlain(afterPrompt);
+                dropLateEcho = snapshot.InputEchoStrategy is null or "osc_boundaries" or "none"
+                    && !EchoedBefore(snapshot.Capture, snapshot.CommandStart, snapshot.Command);
+            }
+            string DropLatePromptAndEcho(string text) =>
+                latePrompt is null ? text : TrimLateOutput(text, latePrompt, dropLateEcho ? snapshot.Command : null);
 
             // Step 3 (below): deterministic echo stripping for adapters
             // that have no OSC-C marker to anchor the output window start.
@@ -3664,7 +3702,7 @@ public class ConsoleWorker
                     renderer.Flush();
                     if (!store.Spilled)
                     {
-                        var cleaned = StripEcho(CommandOutputFinalizer.PostProcess(store.Text));
+                        var cleaned = StripEcho(DropLatePromptAndEcho(CommandOutputFinalizer.PostProcess(store.Text)));
                         // Step 4: truncation / spill creation. Under
                         // threshold the DisplayOutput is `cleaned` verbatim;
                         // over it the helper writes the cleaned content to
@@ -3689,7 +3727,7 @@ public class ConsoleWorker
                     effectiveEnd,
                     snapshot.VtBaseline,
                     out bool earlierOutputDropped);
-                cleaned = StripEcho(cleaned);
+                cleaned = StripEcho(DropLatePromptAndEcho(cleaned));
                 truncation = _truncationHelper.Process(cleaned, earlierOutputDropped);
             }
 
@@ -3847,6 +3885,67 @@ public class ConsoleWorker
     /// finalizer can include cmd / bash trailing bytes that arrive
     /// just after OSC A but still belong to the command result.
     /// </summary>
+    private static readonly Regex SgrSequence = new(@"\x1b\[[\d;]*m", RegexOptions.Compiled);
+
+    private static string Plain(string line) => SgrSequence.Replace(line, "").Trim();
+
+    /// <summary>The last non-blank line of rendered text, without colors.</summary>
+    internal static string LastLinePlain(string rendered)
+    {
+        var lines = rendered.Split('\n');
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            var plain = Plain(lines[i]);
+            if (plain.Length > 0) return plain;
+        }
+        return "";
+    }
+
+    /// <summary>
+    /// Output that came after OSC A (<see cref="ConPtyPaintsAfterMarkers"/>)
+    /// ends with the new prompt, and may start with the command line the
+    /// console painted only then (prompt and echoed command): drop the
+    /// prompt, and the echo when <paramref name="command"/> is given.
+    /// Lines are compared without colors.
+    /// </summary>
+    internal static string TrimLateOutput(string text, string prompt, string? command)
+    {
+        var lines = new List<string>(text.Split('\n'));
+        bool hadReset = text.EndsWith("\x1b[0m", StringComparison.Ordinal);
+
+        while (lines.Count > 0 && Plain(lines[^1]).Length == 0) lines.RemoveAt(lines.Count - 1);
+        if (prompt.Length > 0 && lines.Count > 0 && Plain(lines[^1]) == prompt)
+            lines.RemoveAt(lines.Count - 1);
+
+        var typed = command?.Trim() ?? "";
+        if (typed.Length > 0 && !typed.Contains('\n'))
+        {
+            int first = lines.FindIndex(l => Plain(l).Length > 0);
+            if (first >= 0 && Plain(lines[first]).EndsWith(typed, StringComparison.Ordinal))
+                lines.RemoveRange(0, first + 1);
+        }
+
+        while (lines.Count > 0 && Plain(lines[^1]).Length == 0) lines.RemoveAt(lines.Count - 1);
+        var result = string.Join('\n', lines);
+        if (hadReset && result.Length > 0 && !result.EndsWith("\x1b[0m", StringComparison.Ordinal))
+            result += "\x1b[0m";
+        return result;
+    }
+
+    /// <summary>
+    /// True when <paramref name="command"/> (one line) shows, without
+    /// colors, in what the capture holds before <paramref name="start"/>:
+    /// the console painted the echo before OSC C, as it should.
+    /// </summary>
+    internal static bool EchoedBefore(CommandOutputCapture capture, long start, string command)
+    {
+        var typed = command.Trim();
+        if (typed.Length == 0 || typed.Contains('\n')) return true;
+        var from = Math.Max(capture.RetainedStart, Math.Max(0, start - 64 * 1024));
+        if (start <= from) return false;
+        return SgrSequence.Replace(capture.ReadSlice(from, start - from), "").Contains(typed, StringComparison.Ordinal);
+    }
+
     private static async Task WaitCaptureStable(CommandOutputCapture capture, int stableMs)
     {
         stableMs = Math.Max(1, stableMs);

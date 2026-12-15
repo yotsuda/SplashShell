@@ -126,6 +126,14 @@ public class CommandTracker
         _capture.StartRendering(new CommandOutputRenderer(_capturedBaselineSnapshot, new RenderedOutputStore()));
     }
 
+    /// <summary>
+    /// The console can deliver a command's output after its OSC D and
+    /// OSC A: Windows 10's ConPTY passes the markers on at once but paints
+    /// text on its next frame (#20, #21). Then the renderer keeps going
+    /// past OSC A, and the worker cuts the prompt off the rendered text.
+    /// </summary>
+    public bool OutputMayFollowPrompt { get; init; }
+
     // Set by SkipCommandStartMarker: the command has no OSC C, so no
     // baseline arrives with it. The worker's read loop then snapshots its
     // VtLiteState right before it feeds the next output, which is the
@@ -722,8 +730,11 @@ public class CommandTracker
                         // PROMPT) never leak prompt chars into the
                         // command's cleaned output.
                         _promptStartOffset = _capture?.Length;
-                        // What follows OSC A is the prompt, not output.
-                        _capture?.StopRendering();
+                        // What follows OSC A is the prompt, not output;
+                        // unless the console can send output after it
+                        // (OutputMayFollowPrompt), and the worker
+                        // separates the two once it has settled.
+                        if (!OutputMayFollowPrompt) _capture?.StopRendering();
                         emit = BuildAndReleaseSnapshot(window.Start.Value, window.End.Value, out timeoutToDispose);
                     }
                     break;

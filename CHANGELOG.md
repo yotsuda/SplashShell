@@ -6,6 +6,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 
 ### Fixed
 
+- **Output is no longer lost on Windows 10.** `execute_command` returned `(no output)` (or only the echoed command) now and then in pwsh, and every time in python, node and cmd, while the console showed the result. Windows 10's ConPTY passes the end-of-command markers on at once but paints text on its next frame, so the output arrived after the next prompt's marker, where it was taken for the prompt. On Windows 10 splashshell now waits until the console has been quiet for 100 ms after the prompt and keeps what came, without the new prompt and without a command line the console painted only then. Windows 11 keeps the order and is unchanged. ([#20](https://github.com/yotsuda/SplashShell/issues/20), [#21](https://github.com/yotsuda/SplashShell/issues/21))
 - **`send_input` keeps the backslashes of a Windows path.** The input was unescaped a second time after JSON had decoded it, so `C:\projects\app\temp` reached the console with `\a` as BEL (Ctrl+G, which opens the editor in some TUIs) and `\t` as Tab; `\r` and `\n` inside the text were Enter, `\x64` became `d` and a UNC path lost a backslash. The input is now sent as it is. For clients that pass escapes on as text, input with no control character of its own still has `\u0003` / `\x1b` (escapes naming a control character) and a trailing `\r` / `\n` read as keys; nothing else. ([#31](https://github.com/yotsuda/SplashShell/issues/31))
 
 ## [0.16.0] - 2026-12-15

@@ -161,6 +161,7 @@ public class Program
             }
             Tests.OscParserTests.Run();
             Tests.CommandTrackerTests.Run();
+            Tests.LateOutputTests.Run();
             Tests.VtLiteStateTests.Run();
             Tests.PwshColorizerTests.Run();
             Tests.ConsoleManagerTests.Run();
