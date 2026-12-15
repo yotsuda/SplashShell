@@ -2,7 +2,7 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.0] - 2026-12-15
 
 ### Added
 
@@ -39,6 +39,7 @@ All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are docum
 - **The file tools recognize UTF-8 reliably, and no longer damage text they misread.** A charset guesser was asked first, and it was wrong on short UTF-8 text with an emoji (taken for windows-1252): `read_file` showed garbage, `search_files` found nothing and `edit_file` refused Japanese. A file whose first 64 KB are ASCII was taken for ASCII, so any edit turned later non-ASCII text into `?`; and nothing but ASCII could be added to an ASCII file. Valid UTF-8 is now UTF-8, and the reading goes on to the first non-ASCII character. `edit_file` refuses a file with bytes its encoding does not have, where it used to replace them with `�`.
 - **`read_file` and `search_files` read a file another process is writing**, such as an open log. `read_file` failed with a bare error.
 - **A command that runs in another console of the same shell says so.** When the console was busy or closed, the next command went to another one without a word, where the variables and modules of the first are missing.
+- **The npm page lists all 20 adapters.** It said 19 and left out Babashka (`bb`), which has shipped since v0.15.2.
 
 ### Security
 
