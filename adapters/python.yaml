@@ -179,10 +179,10 @@ capabilities:
   # awareness without a schema bump.
   auto_modes: true
   async_output: false
-  # Python REPL has no per-expression exit code; tracebacks print to
-  # stderr but the prompt still returns, so we report 0 for every
-  # command and document exit_code as unreliable.
-  exit_code: "unreliable"
+  # Python REPL has no per-expression exit code. The integration reports
+  # 1 when the command raised an exception (the REPL keeps the one it
+  # printed in sys.last_exc / sys.last_value), else 0.
+  exit_code: true
   cwd_tracking: true
   cwd_format: windows_native
   job_control: false
@@ -228,10 +228,23 @@ tests:
     setup: "import os; os.chdir(os.path.dirname(os.getcwd()))"
     expect_cwd_update: true
 
-  - name: "exception: traceback printed, prompt still returns"
+  - name: "exception: traceback printed, reported as exit 1"
     eval: "raise ValueError('boom')"
     expect: 'ValueError: boom'
-    exit_code_is_unreliable: true
+    expect_exit_code: 1
+
+  - name: "exception in a multi-line command: only the command's frames"
+    eval: |
+      x = 1
+      raise ValueError('boom')
+    expect: '\ATraceback \(most recent call last\):\s+File "[^"]*", line 2, in <module>\s+raise ValueError\(.boom.\)\s+ValueError: boom\s*\z'
+    expect_exit_code: 1
+
+  - name: "after an exception, a good command is exit 0 again"
+    setup: "1/0"
+    eval: "1 + 1"
+    expect: '\A2\s*\z'
+    expect_exit_code: 0
 
   - name: "modes: top-level eval reports current mode as main"
     eval: "1 + 1"

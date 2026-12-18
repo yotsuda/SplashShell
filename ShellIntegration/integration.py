@@ -15,9 +15,9 @@
 # same limitation). Input echo is stripped deterministically from the
 # captured window using the byte-match strategy.
 #
-# Exit codes: Python REPL has no per-expression exit code, so OSC D
-# always carries 0. Exceptions print a traceback to stderr but the
-# prompt still comes back, which is how splashshell detects completion.
+# Exit codes: Python REPL has no per-expression exit code. OSC D carries
+# 1 when the command raised an exception (the REPL, having printed its
+# traceback, keeps it in sys.last_exc / sys.last_value), else 0.
 
 import sys
 import os
@@ -31,6 +31,13 @@ def _sp_osc(code):
 
 _sp_last_cwd = None
 _sp_first_prompt = True
+_sp_seen_exc = None
+
+
+def _sp_current_exc():
+    # sys.last_exc is 3.12+; sys.last_value is older, and still set.
+    exc = getattr(sys, "last_exc", None)
+    return exc if exc is not None else getattr(sys, "last_value", None)
 
 
 class _SplashShellPS1:
@@ -43,12 +50,14 @@ class _SplashShellPS1:
     """
 
     def __str__(self):
-        global _sp_last_cwd, _sp_first_prompt
+        global _sp_last_cwd, _sp_first_prompt, _sp_seen_exc
         parts = []
+        exc = _sp_current_exc()
+        raised = exc is not None and exc is not _sp_seen_exc
+        _sp_seen_exc = exc
         if not _sp_first_prompt:
-            # A command just finished. Python doesn't surface a useful
-            # per-expression exit code here, so emit D;0 unconditionally.
-            parts.append(_sp_osc("D;0"))
+            # A command just finished: 1 if it left a new exception.
+            parts.append(_sp_osc("D;1" if raised else "D;0"))
         _sp_first_prompt = False
 
         try:
@@ -91,12 +100,25 @@ def _splashshell_exec_file(path):
         with open(path, "rb") as f:
             src = f.read()
         import ast as _ast
-        tree = _ast.parse(src, path)
-        # Show the value of a final expression, as the prompt would.
-        last = tree.body.pop() if tree.body and isinstance(tree.body[-1], _ast.Expr) else None
-        exec(compile(tree, path, "exec"), globals())
-        if last is not None:
-            exec(compile(_ast.Interactive([last]), path, "single"), globals())
+        try:
+            tree = _ast.parse(src, path)
+            # Show the value of a final expression, as the prompt would.
+            last = tree.body.pop() if tree.body and isinstance(tree.body[-1], _ast.Expr) else None
+            exec(compile(tree, path, "exec"), globals())
+            if last is not None:
+                exec(compile(_ast.Interactive([last]), path, "single"), globals())
+        except Exception as e:
+            # Print the traceback from the command's own frames, without this
+            # function and the line that called it, and keep the exception
+            # where the REPL would, so the prompt reports the failure.
+            import traceback as _tb
+            tb = e.__traceback__
+            while tb is not None and tb.tb_frame.f_code.co_filename != path:
+                tb = tb.tb_next
+            _tb.print_exception(type(e), e, tb)
+            sys.last_type, sys.last_value, sys.last_traceback = type(e), e, tb
+            if sys.version_info >= (3, 12):
+                sys.last_exc = e
     finally:
         try:
             _os.unlink(path)
