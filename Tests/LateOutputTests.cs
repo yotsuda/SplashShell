@@ -64,6 +64,27 @@ public static class LateOutputTests
             "\x1b]633;D;0\x1b\\\x1b]633;A\x1b\\PROBE-CMD\r\n\x1b[9X\r\nC:\\TMP>");
         Assert(r == "PROBE-CMD", $"cmd: output after A (got '{r}')");
 
+        // cmd since v0.16.1: the command goes inside the exit-code line
+        // (CmdExitCodeLine), and the console echoes that line, not the command.
+        const string CmdMarks = "\x1b]633;P;Cwd=C:\\TMP\x1b\\\x1b]633;D;0\x1b\\\x1b]633;A\x1b\\";
+        var cmdLine = ConsoleWorker.CmdExitCodeLine("echo PROBE-CMD");
+        r = ReplaySent("echo PROBE-CMD", cmdLine + "\r", "deterministic_byte_match", "\x1b]633;A\x1b\\C:\\TMP>",
+            cmdLine + "\r\n",
+            CmdMarks + "PROBE-CMD\r\n\x1b[9X\r\nC:\\TMP>");
+        Assert(r == "PROBE-CMD", $"cmd exit-code line: output after A, the line's echo dropped (got '{r}')");
+
+        // The same, with the echoed line painted late too, after A.
+        r = ReplaySent("echo PROBE-CMD", cmdLine + "\r", "deterministic_byte_match", "\x1b]633;A\x1b\\C:\\TMP>",
+            CmdMarks + cmdLine + "\r\nPROBE-CMD\r\n\x1b[9X\r\nC:\\TMP>");
+        Assert(r == "PROBE-CMD", $"cmd exit-code line: echo and output both after A (got '{r}')");
+
+        // A command with no output: nothing but the prompt came after A.
+        var exitLine = ConsoleWorker.CmdExitCodeLine("cmd /c exit 3");
+        r = ReplaySent("cmd /c exit 3", exitLine + "\r", "deterministic_byte_match", "\x1b]633;A\x1b\\C:\\TMP>",
+            exitLine + "\r\n",
+            "\x1b]633;P;Cwd=C:\\TMP\x1b\\\x1b]633;D;3\x1b\\\x1b]633;A\x1b\\\r\nC:\\TMP>");
+        Assert(r == "", $"cmd exit-code line: no output stays empty (got '{r}')");
+
         // Helper pieces on their own.
         Assert(ConsoleWorker.LastLinePlain("2\n\x1b[32mPS C:\\>\x1b[0m \n\n") == "PS C:\\>", "LastLinePlain: last non-blank line, no colors");
         Assert(ConsoleWorker.TrimLateOutput("a\nb", "PS C:\\>", null) == "a\nb", "TrimLateOutput: no prompt at the end, nothing cut");
@@ -79,6 +100,13 @@ public static class LateOutputTests
     /// as FinalizeSnapshotAsync does. Returns the output without colors.
     /// </summary>
     private static string Replay(string command, string echoStrategy, string firstPrompt, params string[] chunks)
+        => ReplaySent(command, command + "\r", echoStrategy, firstPrompt, chunks);
+
+    /// <summary>
+    /// <see cref="Replay"/> for a command sent as other bytes than its text,
+    /// such as cmd's line in <see cref="ConsoleWorker.CmdExitCodeLine"/>.
+    /// </summary>
+    private static string ReplaySent(string command, string ptyPayload, string echoStrategy, string firstPrompt, params string[] chunks)
     {
         var tracker = new CommandTracker { OutputMayFollowPrompt = true };
         var vt = new VtLiteState(30, 120);
@@ -108,7 +136,7 @@ public static class LateOutputTests
         Feed(firstPrompt);
         var task = tracker.RegisterCommand(new CommandTracker.CommandRegistration(
             CommandText: command,
-            PtyPayload: command + "\r",
+            PtyPayload: ptyPayload,
             InputEchoLineEnding: "\r",
             InputEchoStrategy: echoStrategy,
             ShellFamily: null,
