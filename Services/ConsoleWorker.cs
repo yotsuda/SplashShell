@@ -151,10 +151,13 @@ public class ConsoleWorker
     /// Wrap a cmd command line so its prompt reports its exit code: the
     /// prompt is reset first (so a command that never reaches the end of
     /// the line, such as a false <c>if</c>, reports no code rather than an
-    /// earlier command's), and SPLASHSHELL_DONE runs after it.
+    /// earlier command's), <c>(call )</c> sets ERRORLEVEL to 0, and
+    /// SPLASHSHELL_DONE runs after the command. Without the reset a command
+    /// that leaves ERRORLEVEL alone (<c>echo</c>, and <c>prompt</c> itself
+    /// outside a .cmd file) reported the code of the command before it.
     /// </summary>
     internal static string CmdExitCodeLine(string line)
-        => $"prompt %SPLASHSHELL_PROMPT%& {line} & \"%SPLASHSHELL_DONE%\"";
+        => $"prompt %SPLASHSHELL_PROMPT%& (call ) & {line} & \"%SPLASHSHELL_DONE%\"";
 
     /// <summary>
     /// Windows 10's ConPTY passes OSC sequences on as they come but paints
@@ -3128,7 +3131,7 @@ public class ConsoleWorker
             // del resets ERRORLEVEL, so the exit code is taken before it.
             ptyPayload = _cmdDoneFile is null
                 ? $"call \"{tmpFile}\" & del \"{tmpFile}\"" + enter
-                : $"prompt %SPLASHSHELL_PROMPT%& call \"{tmpFile}\" & \"%SPLASHSHELL_DONE%\" & del \"{tmpFile}\"" + enter;
+                : $"prompt %SPLASHSHELL_PROMPT%& (call ) & call \"{tmpFile}\" & \"%SPLASHSHELL_DONE%\" & del \"{tmpFile}\"" + enter;
         }
         else if (isMultiLinePosix)
         {

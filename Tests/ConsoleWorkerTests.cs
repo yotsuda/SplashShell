@@ -59,8 +59,8 @@ public class ConsoleWorkerTests
                 "cmd: a known exit code renders like any shell's");
             Assert(ConsoleWorker.BuildCmdDoneBatch("$E]633;D;%ERRORLEVEL%$E\\$P$G") == "@prompt $E]633;D;%ERRORLEVEL%$E\\$P$G& exit /b %ERRORLEVEL%\r\n",
                 "cmd: done batch sets the prompt and keeps ERRORLEVEL on one line");
-            Assert(ConsoleWorker.CmdExitCodeLine("echo hi") == "prompt %SPLASHSHELL_PROMPT%& echo hi & \"%SPLASHSHELL_DONE%\"",
-                "cmd: the command line resets the prompt first and runs the done batch last");
+            Assert(ConsoleWorker.CmdExitCodeLine("echo hi") == "prompt %SPLASHSHELL_PROMPT%& (call ) & echo hi & \"%SPLASHSHELL_DONE%\"",
+                "cmd: the command line resets the prompt and ERRORLEVEL first and runs the done batch last");
         }
 
         // Peek: emoji the console API cannot return

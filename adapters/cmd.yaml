@@ -13,9 +13,11 @@ process:
   # "exit code unavailable"; the runtime passes prompt_template to cmd as
   # SPLASHSHELL_PROMPT (an environment variable, so the /k line does not
   # expand %ERRORLEVEL% either) and runs each AI command as
-  #   prompt %SPLASHSHELL_PROMPT%& <command> & "%SPLASHSHELL_DONE%"
-  # where SPLASHSHELL_DONE is a .bat that sets the prompt again with the
-  # exit code written in and keeps ERRORLEVEL as it was. OSC C cannot be
+  #   prompt %SPLASHSHELL_PROMPT%& (call ) & <command> & "%SPLASHSHELL_DONE%"
+  # where `(call )` sets ERRORLEVEL to 0 (echo and the like leave it
+  # alone, so the code would otherwise be the previous command's) and
+  # SPLASHSHELL_DONE is a .bat that sets the prompt again with the exit
+  # code written in and keeps ERRORLEVEL as it was. OSC C cannot be
   # emitted at the right moment, so the runtime uses deterministic
   # input-echo stripping instead of OSC boundaries, and the user-busy
   # detector falls back to CPU + child process polling.
@@ -132,9 +134,12 @@ tests:
     eval: "echo ok"
     expect: '^ok$'
     expect_exit_code: 0
-  - name: errorlevel_kept_for_next_command
+  - name: errorlevel_starts_at_zero
     setup: "cmd /c exit 4"
-    eval: "if errorlevel 4 (echo four) else (echo other)"
+    eval: "if errorlevel 1 (echo set) else (echo zero)"
+    expect: '^zero$'
+  - name: errorlevel_seen_within_the_command
+    eval: "cmd /c exit 4 & if errorlevel 4 (echo four) else (echo other)"
     expect: '^four$'
 
 # No integration_script -- cmd's PROMPT variable carries the entire
