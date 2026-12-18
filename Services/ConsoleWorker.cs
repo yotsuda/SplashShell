@@ -2801,8 +2801,10 @@ public class ConsoleWorker
     }
 
     /// <summary>
-    /// Build the body of a tempfile that runs a multi-line AI command. The
-    /// wrapper does three things in order:
+    /// Build the script that echoes a multi-line AI command, run just before
+    /// the command's own script (<see cref="BuildMultiLineBody"/>). It is a
+    /// script of its own so that the command starts on line 1 of its script.
+    /// It does three things in order:
     ///   1. Move the cursor up one row and clear the line. PSReadLine
     ///      displays `. 'path/to/tempfile.ps1'` as the "command being run"
     ///      on the previous prompt row when the user presses Enter; we
@@ -2827,9 +2829,8 @@ public class ConsoleWorker
     ///      the echo so _commandStart gets reset to the end of the echo,
     ///      and the captured output window the AI sees excludes the
     ///      echo lines.
-    /// Finally the AI's actual multi-line command body follows.
     /// </summary>
-    private string BuildMultiLineTempfileBody(string command, int wrapRowCount)
+    private string BuildMultiLineEcho(string command, int wrapRowCount)
     {
         var colorizedBody = PwshColorizer.Colorize(command).TrimEnd('\r', '\n');
         var cwd = _tracker.LastKnownCwd ?? _cwd;
@@ -2868,9 +2869,9 @@ public class ConsoleWorker
         payload.Append('\x1b').Append("]633;C").Append('\x07');          // OSC C
         var payloadBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload.ToString()));
 
-        var sb = new StringBuilder();
         // Bypass pwsh's host Console wrapper by grabbing the raw stdout
         // stream and writing the payload as bytes directly.
+        var sb = new StringBuilder();
         sb.AppendLine("$__rp_out = [System.Console]::OpenStandardOutput()");
         sb.AppendLine($"$__rp_bytes = [System.Convert]::FromBase64String('{payloadBase64}')");
         // The bytes are UTF-8, but the console decodes them with its own
@@ -2881,7 +2882,19 @@ public class ConsoleWorker
         sb.AppendLine("$__rp_out.Write($__rp_bytes, 0, $__rp_bytes.Length)");
         sb.AppendLine("$__rp_out.Flush()");
         sb.AppendLine("if ($__rp_enc.CodePage -ne 65001) { [System.Console]::OutputEncoding = $__rp_enc }");
-        // and the real command body, normalized to LF line endings
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The script that runs a multi-line AI command, after the echo script
+    /// (<see cref="BuildMultiLineEcho"/>) has run. The command is its first
+    /// line, so the line numbers pwsh shows in an error ("Line | 3") are the
+    /// command's own.
+    /// </summary>
+    internal static string BuildMultiLineBody(string command)
+    {
+        var sb = new StringBuilder();
+        // the real command body, normalized to LF line endings
         sb.AppendLine(command.Replace("\r\n", "\n"));
         // Stash $? and $LASTEXITCODE into globals the prompt fn in
         // integration.ps1 reads with priority. Necessary because the
@@ -3015,7 +3028,7 @@ public class ConsoleWorker
         // Multi-line pwsh commands have their echo emitted from inside the
         // tempfile itself via [Console]::Write so the child's virtual
         // buffer's cursor tracking stays consistent with what the visible
-        // console shows — see BuildMultiLineTempfileBody. Only render the
+        // console shows — see BuildMultiLineEcho. Only render the
         // echo directly here for single-line commands.
         bool viaFile = NeedsFileDelivery(command);
         bool isMultiLinePwsh = _isPwshFamily && viaFile;
@@ -3065,11 +3078,12 @@ public class ConsoleWorker
                 // from 1- to 2-digit.
                 int wrapRowCount = 1;
                 string ptyInput = "";
+                var bodyB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildMultiLineBody(command)));
                 for (int pass = 0; pass < 3; pass++)
                 {
-                    var body = BuildMultiLineTempfileBody(command, wrapRowCount);
-                    var bodyB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(body));
-                    ptyInput = $". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{bodyB64}'))))";
+                    var echoB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildMultiLineEcho(command, wrapRowCount)));
+                    ptyInput = $". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{echoB64}')))); "
+                             + $". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{bodyB64}'))))";
                     var totalCols = promptLen + ptyInput.Length;
                     var next = Math.Max(1, (totalCols + termWidth - 1) / termWidth);
                     if (next == wrapRowCount)
@@ -3080,18 +3094,20 @@ public class ConsoleWorker
             }
             else
             {
+                var echoFile = Path.Combine(Path.GetTempPath(), $".splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.ps1");
                 var tmpFile = Path.Combine(Path.GetTempPath(), $".splashshell-exec-{Environment.ProcessId}-{Guid.NewGuid():N}.ps1");
-                var ptyInput = $". '{tmpFile}'; Remove-Item '{tmpFile}' -ErrorAction SilentlyContinue";
+                var ptyInput = $". '{echoFile}'; . '{tmpFile}'; Remove-Item '{echoFile}','{tmpFile}' -ErrorAction SilentlyContinue";
 
                 // Work out how many terminal rows the dot-source + Remove-Item
                 // input occupies once it wraps at the PTY's current width, so
-                // BuildMultiLineTempfileBody can emit `\e[<N>F\e[0J` and wipe
+                // BuildMultiLineEcho can emit `\e[<N>F\e[0J` and wipe
                 // every wrapped row rather than just the last one. Prompt is
                 // "PS <cwd>> " followed by the ptyInput itself.
                 var totalCols = promptLen + ptyInput.Length;
                 var wrapRowCount = Math.Max(1, (totalCols + termWidth - 1) / termWidth);
 
-                await File.WriteAllTextAsync(tmpFile, BuildMultiLineTempfileBody(command, wrapRowCount), ct);
+                await File.WriteAllTextAsync(echoFile, BuildMultiLineEcho(command, wrapRowCount), ct);
+                await File.WriteAllTextAsync(tmpFile, BuildMultiLineBody(command), ct);
                 ptyPayload = ptyInput + enter;
             }
         }

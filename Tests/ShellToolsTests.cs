@@ -30,6 +30,14 @@ public static class ShellToolsTests
                 "errors: an error the output shows is not repeated");
             Assert(ShellTools.FormatErrorsSection([err], 0, "Get-Item: Cannot find path 'C:\\nope' because it\ndoes not exist.\nafter") == "",
                 "errors: found in the output across a wrapped line");
+            // ConciseView puts the source line between the name and the
+            // message when the error has a position (a multi-line command),
+            // and continues a long message behind a "     | " gutter.
+            var positioned = "Get-Item:\nLine |\n  10 |  Get-Item C:\\nope\n     |  ~~~~~~~~~~~~~~~~\n     | Cannot find path 'C:\\nope' because it\n     | does not exist.\nafter";
+            Assert(ShellTools.FormatErrorsSection([err], 0, positioned) == "",
+                "errors: found in ConciseView's positioned form");
+            Assert(ShellTools.FormatErrorsSection([err], 0, "Get-Item: something else\nCannot find path 'C:\\other' because it does not exist.") != "",
+                "errors: another error's text does not hide this one");
             Assert(ShellTools.FormatErrorsSection([err], 0, "after") == "\n\n--- errors (1) ---\n" + err,
                 "errors: a silenced error is listed");
             Assert(ShellTools.FormatErrorsSection(["E1: shown", "E2: hidden"], 0, "E1: shown") == "\n\n--- errors not in the output above (1 of 2) ---\nE2: hidden",

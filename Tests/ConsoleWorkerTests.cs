@@ -78,6 +78,11 @@ public class ConsoleWorkerTests
         Assert(ConsoleWorker.RenderPartialOutput("step 1\r\n10%\r20%\r\n", () => "SCREEN") == "step 1\n20%", "partial: lines are rendered");
         Assert(ConsoleWorker.RenderPartialOutput($"{esc}[?1049h{esc}[H{esc}[Ktext", () => "SCREEN\n") == "SCREEN", "partial: a drawn screen is shown as it stands");
 
+        // Multi-line pwsh: the command is line 1 of its script, so an error's
+        // "Line | N" is the command's own line
+        Assert(ConsoleWorker.BuildMultiLineBody("Get-Item a\r\nGet-Item b").StartsWith("Get-Item a\nGet-Item b", StringComparison.Ordinal),
+            "pwsh multi-line: the command starts the script");
+
         // Multi-line cmd batch
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         int fileNo = 0;

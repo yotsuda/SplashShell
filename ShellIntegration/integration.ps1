@@ -42,7 +42,7 @@ $global:__rp_lec_at_cmd_start = $null
 # Multi-line AI pipelines run inside a dot-sourced tempfile wrapped by
 # `Import-Module PSReadLine; . 'tempfile'; Remove-Item '...'`. The prompt
 # fn's naive $? would reflect Remove-Item (always true), not the user
-# pipeline inside the tempfile. ConsoleWorker.BuildMultiLineTempfileBody
+# pipeline inside the tempfile. ConsoleWorker.BuildMultiLineBody
 # now stashes the tempfile's own $? / $LASTEXITCODE into these globals
 # as its final two statements; the prompt fn reads them with priority,
 # then clears, so subsequent single-line commands fall through to plain
@@ -116,7 +116,7 @@ function global:__rp_pipeline_uses_native([string]$commandLine) {
 #                 $LASTEXITCODE was UPDATED BY this pipeline or is
 #                 stale from an earlier native exe.
 #   $aiOk       — $? stashed INSIDE a multi-line AI tempfile (set by
-#                 BuildMultiLineTempfileBody). $null for single-line
+#                 BuildMultiLineBody). $null for single-line
 #                 AI commands and all user-typed commands, because
 #                 only the multi-line wrapper needs the stash (its
 #                 outer `Remove-Item` would otherwise clobber $? before

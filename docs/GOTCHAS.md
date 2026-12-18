@@ -108,7 +108,7 @@ don't turn this into an archive.
   `HandleExecuteAsync` that take precedence over the schema
   dispatch. pwsh's hardcoded path is genuinely more complex than the
   schema can express today (cursor-wrap-aware echo via
-  `BuildMultiLineTempfileBody`); generalising it needs new schema
+  `BuildMultiLineEcho`); generalising it needs new schema
   surface.
 
 ## REPL quirks

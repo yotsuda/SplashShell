@@ -126,8 +126,8 @@ public class ShellTools
         var total = messages?.Count ?? 0;
         if (messages is not null && !string.IsNullOrEmpty(output))
         {
-            var shownText = WithoutWhitespace(StripAnsi(output));
-            messages = messages.Where(m => !shownText.Contains(WithoutWhitespace(StripAnsi(m)), StringComparison.Ordinal)).ToList();
+            var shownText = WithoutWhitespace(s_conciseGutter.Replace(StripAnsi(output), ""));
+            messages = messages.Where(m => !IsShown(shownText, StripAnsi(m))).ToList();
         }
         var shown = messages?.Count ?? 0;
         if (shown == 0 && truncatedCount == 0) return "";
@@ -165,6 +165,31 @@ public class ShellTools
               .Append(" newer error record(s) truncated.");
         }
         return sb.ToString();
+    }
+
+    // The gutter ConciseView puts before the source line ("  10 | ") and
+    // before each line of a positioned error's message ("     | ").
+    private static readonly Regex s_conciseGutter = new(
+        @"^[ \t]*[0-9]*[ \t]*\|[ \t]?",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
+    // Whether the output shows the error "<name>: <message>" (as the
+    // integration script sends it), whitespace aside: in one piece as
+    // pwsh prints it on one line, or, for an error with a position
+    // (ConciseView in a multi-line command), the name and the message
+    // apart with the source line between them. The script cuts a message
+    // past 1000 characters with "...", which the output does not have.
+    private static bool IsShown(string shownText, string message)
+    {
+        if (message.Length >= 1000 && message.EndsWith("...", StringComparison.Ordinal))
+            message = message[..^3];
+        if (shownText.Contains(WithoutWhitespace(message), StringComparison.Ordinal)) return true;
+        var sep = message.IndexOf(": ", StringComparison.Ordinal);
+        if (sep <= 0) return false;
+        var body = WithoutWhitespace(message[(sep + 2)..]);
+        return body.Length > 0
+            && shownText.Contains(WithoutWhitespace(message[..(sep + 1)]), StringComparison.Ordinal)
+            && shownText.Contains(body, StringComparison.Ordinal);
     }
 
     private static string WithoutWhitespace(string s)
