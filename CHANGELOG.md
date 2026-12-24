@@ -2,6 +2,12 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **The server no longer watches the working directory, and no longer crashes during git or file churn there.** The .NET host watched the whole directory the server was started in (the client's workspace) recursively, for an `appsettings.json` splashshell never reads. On Windows, renames during `git fetch` or `git worktree add` could make .NET's watcher throw `ArgumentOutOfRangeException` from its callback, which ended the server (`Transport closed` in the client; several servers in the same workspace at once). On Linux the watch used up inotify watches. The host is now built without configuration sources, so nothing is watched. ([#32](https://github.com/yotsuda/SplashShell/issues/32))
+
 ## [0.16.1] - 2026-12-18
 
 ### Changed

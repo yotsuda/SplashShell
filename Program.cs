@@ -178,6 +178,7 @@ public class Program
             Tests.CommandOutputFinalizerTests.Run();
             Tests.FileToolsTests.Run();
             Tests.ShellToolsTests.Run();
+            Tests.ServerHostTests.Run();
             Tests.AdapterLoaderTests.Run(registry, adapterReport);
             if (args.Contains("--e2e"))
             {
@@ -224,16 +225,7 @@ public class Program
         }
 
         // Default: MCP server mode
-        var builder = Host.CreateApplicationBuilder(args);
-
-        // Suppress framework logging — only warnings and errors go to stderr.
-        // stdout is reserved for MCP JSON-RPC protocol.
-        builder.Logging.ClearProviders();
-        builder.Logging.AddConsole(options =>
-        {
-            options.LogToStandardErrorThreshold = LogLevel.Trace;
-        });
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        var builder = CreateServerBuilder();
 
         builder.Services
             .AddSingleton<ConsoleManager>()
@@ -256,6 +248,27 @@ public class Program
         consoleManager.Initialize();
 
         await host.RunAsync();
+    }
+
+    // The MCP server's host builder: the empty one, with no configuration
+    // sources. Host.CreateApplicationBuilder adds appsettings.json with
+    // reloadOnChange, which watches the whole working directory (the
+    // client's workspace) recursively for a file splashshell never reads,
+    // and .NET's PhysicalFilesWatcher throws from its rename callback
+    // during git churn there, on a thread pool thread, which ends the
+    // process (#32).
+    internal static HostApplicationBuilder CreateServerBuilder()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(settings: null);
+
+        // Only warnings and errors, and to stderr: stdout is reserved for
+        // the MCP JSON-RPC protocol.
+        builder.Logging.AddConsole(options =>
+        {
+            options.LogToStandardErrorThreshold = LogLevel.Trace;
+        });
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        return builder;
     }
 
     // Remove every `<option> <value>` / `<option>=<value>` from args; the
