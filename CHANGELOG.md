@@ -2,11 +2,15 @@
 
 All notable changes to splashshell (named ripple for v0.8.0–v0.14.1) are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.2] - 2026-12-25
 
 ### Fixed
 
 - **The server no longer watches the working directory, and no longer crashes during git or file churn there.** The .NET host watched the whole directory the server was started in (the client's workspace) recursively, for an `appsettings.json` splashshell never reads. On Windows, renames during `git fetch` or `git worktree add` could make .NET's watcher throw `ArgumentOutOfRangeException` from its callback, which ended the server (`Transport closed` in the client; several servers in the same workspace at once). On Linux the watch used up inotify watches. The host is now built without configuration sources, so nothing is watched. ([#32](https://github.com/yotsuda/SplashShell/issues/32))
+
+### Security
+
+- **YamlDotNet 18.1.2 and System.Text.Json 10.0.16.** The versions shipped until now have known denial-of-service advisories: a crafted YAML document could end the process with a stack overflow ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)), and crafted JSON could use up CPU or memory ([GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg), [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89)). splashshell reads YAML only from adapter files and JSON from its MCP client and its own consoles.
 
 ## [0.16.1] - 2026-12-18
 
